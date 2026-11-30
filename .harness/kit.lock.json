@@ -1,10 +1,10 @@
 {
-  "version": "0.69.1",
-  "commit": "a280e1a034739fffaeaaa0c85e4894414142aea1",
+  "version": "0.71.0",
+  "commit": "12d02f0071b716f3cb6d5bc6120e0f6737418ae5",
   "source": "https://github.com/obidex/harness-kit",
   "previous": {
-    "version": "0.65.0",
-    "commit": "507e4f5e79ab34f26ef22e5a01fa1d648bad2a1a"
+    "version": "0.69.1",
+    "commit": "a280e1a034739fffaeaaa0c85e4894414142aea1"
   },
   "files": {
     ".claude/skills/correct/SKILL.md": "348beacd40cb85f1d8d32e5c243afe3ff8763651176e2b1a4219f916c3396070",
@@ -13,7 +13,7 @@
     ".github/workflows/harness-guard.yml": "ccc06742cda8c304e00f3434461e0fdc723a214d28943ac56d5551c14d3c2e80",
     ".github/workflows/harness-inbox.yml": "9e82c5debcf5bf9e244561efc0f512ea880060dab27c4d2a12cdb514f95adc0a",
     ".github/workflows/harness-rerun.yml": "91d942ad3d77fe5c1b064ae22518a7c090a5d358466f3f1399a7e9d9688ddc5d",
-    ".github/workflows/harness-review.yml": "ee0bf45999c6544be1131fb53bbd279fa07e29c5a38c452e392a34322539f64c",
+    ".github/workflows/harness-review.yml": "23c501cf1a1adb9f8eb67a01d6f226e819ce67357a5d13f88cd051a459ff9173",
     ".github/workflows/harness-scrub.yml": "db35c9968949410d760f2924d4ceecaf444cf270721ea84bf2c7b5fee9bffd37",
     ".github/workflows/harness-stale.yml": "f4e855beb6fff5d7ead6f16479502b117c6c1b918be436de8c9231ff0dc4322f",
     ".github/workflows/harness-sweep.yml": "8211c8e97c1d61a3f6c838a6e62faed4d745fe5e6e29cd90d4c020e966a85f19",
@@ -24,7 +24,7 @@
     ".harness/bulk.md": "0b39e3b62b6374dbf1e0e66df22de3c791ab76f62a064cf42bf12594b1e94710",
     ".harness/capabilities.md": "4b8e6d3eef103d41c75c7f222401ba027b069165704f0d468ea5a61a87e8128e",
     ".harness/cards/cleanup.md": "bdb1513be82c4cc9637d932301d889325a442525f4d635f9c2972cab74c86b3a",
-    ".harness/catalogue/core.md": "93b43eb77bdb9d8df368fab3d787aaa4dde0cf3e8cc31c7bad797d153771bd5c",
+    ".harness/catalogue/core.md": "d5b6ab6e3a9148112a69b72c87897321183382f6ae4fea1b472abf50c3d6d38d",
     ".harness/catalogue/owner-defaults.md": "316d58046704caa3f4d478b6327cde14a34d54da8ff03ab6bd8c3bf2cb6194d6",
     ".harness/catalogue/README.md": "11e09015fe7cfa7685f2c39639235a84523367b89ecbec70d1a34547fd5d80dc",
     ".harness/ci.md": "d0823ca611f3a2da8e992489a3c8bd5b52ec2219f4a8a70e0a40689497566453",
@@ -32,7 +32,7 @@
     ".harness/decisions.md": "4ae187ae786bb5085a3c376d1d0d7556935732e0237de72ea6add1e836534e82",
     ".harness/hands.md": "f169ad152a27128a016b319b629e42bb30f0da3323f665d058336285d0a18fc9",
     ".harness/inbox.md": "795e0db8ed823b596088422f08b025d7d1abf7d1ef035a1ddf071123e242676d",
-    ".harness/lookups.md": "8a4fabec1e4f62ee38f37cfb8194c373ef8533e855f2d37d0630c7b9ef873437",
+    ".harness/lookups.md": "1388066c6a2c0916b28e95bac3cd0354ff812aaef7b751d4843f8267ec675baf",
     ".harness/metrics.md": "5c37586a2db3724de733085351382f82a889ae8ae48f7c3056601f37de11118a",
     ".harness/models.md": "97d092ce36f5ae88cf79b88ecdedf768668370913a4085c705869ca1a03a57ed",
     ".harness/owner-defaults.md": "7403ca8c1dde02251229b338098fc12cb205e5e3e42d6c246cca74fef647f9f1",
@@ -43,8 +43,8 @@
     ".harness/presets/web-app.md": "57f218dd1f2fa3d889ee44ca549fd3d0d6b16f72829bec56c04fa22831af52fd",
     ".harness/profile.schema.json": "3e2118cee0f8e4757acb0740e5675b4df51f1ec6f8a3b9880b79ab0e08e52d6e",
     ".harness/project-specific.md": "0a1c4585385dbb7d302ba878870a53e2e0c91e810756c490ee13819757886a67",
-    ".harness/README.md": "70a2d035b34f7dafd99a483964b6362588d1d9d6e473f81fdb2606ce2233f757",
-    ".harness/review.md": "b811d480f5868f1e8a23f91791def0969353c01b44473a12b106e3d447b153a7",
+    ".harness/README.md": "89d2e82ed08696f7a50441bd005031bcc81bcfc2a951d3d8c26d59ccf715b2ea",
+    ".harness/review.md": "6880c18c77b9e91e92c294dc4e1dcfd83d6d9db127810d8f878cab628db800f4",
     ".harness/settings.schema.json": "c8f1beeb6f41dea96b8e8f2dc853eb0fd42fe134d7473d1df9c99ad49f0056b0",
     ".harness/standing-approvals.md": "be7d28aeb7b05ba7329d7784b252216364de5758a9a92497601062b9a624e8eb",
     ".harness/tools/actions.mjs": "20ba249e3404292e6affd25541765b738e429d3cdd2b76a7f4e906d71fddc1fc",
@@ -70,17 +70,18 @@
     ".harness/tools/papercut.mjs": "65cfe5a95016ef9a32678587645d2500aa4ad7ab3bb0d575cb27b86fa533d636",
     ".harness/tools/precheck.mjs": "9309d2842d1dc44808d5b27fe65371fb18dedcf5903036e42482f42ba017811f",
     ".harness/tools/rerun.mjs": "02bb3cb76937139ad1aa81365b7323f6f21b7c4818dc924590321c44af1b179e",
-    ".harness/tools/review.mjs": "057eb45f8cb6be4d50b2dcc817cf9f1c6ae731182974d0743698d5353cc9da53",
+    ".harness/tools/review.mjs": "ee312c8fe675ac93dd78c1fdcef8c2950e69b4fb5338c76dfcd292a44065be5f",
     ".harness/tools/scope.mjs": "35f37eb7cdbbeb8ce018e77b37a5c94c305911b63220f030c36ab02a4a640706",
     ".harness/tools/scrub.mjs": "f6b970dc78c225b1ab774ed56c9953d80bb38b0a0bdf2d0e317f06a4942f7b37",
     ".harness/tools/stale.mjs": "1a439be8b196fc0d1daf77650b0d71b562439d54ae8afc83ca5810547be45ef8",
+    ".harness/tools/state-note.mjs": "42ee2fcb773f304d9d0f67b3c8301baf00e54a0acf35dc51d92986d5e143f198",
     ".harness/tools/steps.mjs": "0e762c6b54cb0dd3dab93a82c75a98b5b8266fe8fa485c2118c5c5378483e762",
     ".harness/tools/sweep.mjs": "2e3049444fc1d478d4d873512af048c907e319a3218c06607ed68926385d1ddf",
     ".harness/tools/trial.mjs": "24720fcb553c4adb5751b393a7133f92709424f666b5a6677b1c8d957a13566f",
     ".harness/tools/usage.mjs": "5c23e92522cdf2d37392b209429d5deb16ad2fbc0bb4cb86c9c061a4d56f2034",
     ".harness/tools/wake.mjs": "6fd2dfbe373c36278808d38b8e4df60eb93c0ed0a67eef54b59c93c5271459fd",
     ".harness/usage.md": "8ae26090284beef28fbd98ec2b0f070dde7c084ad16dcbdf8c872a7a6e200f1e",
-    ".harness/VERSION": "1039dc8e9a4a9cdfc070ca5bf13146c0077e8dc1b4f29a8133f9387ca44b7837",
-    ".harness/wake.md": "83ab20010ae1976769fe6c727ae7392093ef566567653fb40a097fabec13c4ea"
+    ".harness/VERSION": "2478978cf16c24d04f121ec73e7aa0c053f660ad3f6380b82941e5ca7b140a75",
+    ".harness/wake.md": "15fa8640e8c5df3243a45de14ba9c1649005ff2cd3fa3c5216edf7883a983fd5"
   }
 }
