@@ -21,6 +21,15 @@ that line, so a request without one shows as "not read". Its holder keeps it cur
 card a person or the strategist writes) is moved the same way: `state` adds the State line, and the
 Evidence line on `done`.
 
+**Beside State: Last step, Next step, Progress (K083).** A status page that reads only request bodies shows
+where a request stands from three optional lines under State, which `state` writes when given
+`--last-step <text>`, `--next-step <text>` or `--progress <done>/<total>`:
+`- **Last step:** <text> (<ISO time>)`, `- **Next step:** <text>` and `- **Progress:** <done> of <total> done`.
+Each text is one line of at most 160 characters (the last step's time follows it). They stand in a run right
+after State: a later move replaces a line there, or adds it to the run in that order; the rest of the body, even
+a line of the same name elsewhere in it, is never touched, and a move without them leaves them as they were. Its holder
+fills them on every state change.
+
 A request proceeds only if an existing, verified owner decision or standing delegation covers its
 scope; citing a decision never expands it.
 
