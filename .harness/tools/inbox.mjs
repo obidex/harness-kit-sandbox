@@ -15,6 +15,12 @@
 //                                         closes the issue, `blocked` needs --note with the reason,
 //                                         which the State line carries too ("blocked: <reason>"). A
 //                                         request filed by hand (`inbox`, no State line) gets one (K076)
+//        [--last-step <text>] [--next-step <text>] [--progress <done>/<total>]
+//                                         also write `- **Last step:** <text> (<ISO time>)`,
+//                                         `- **Next step:** <text>` and `- **Progress:** <done> of <total>
+//                                         done` in the run of lines right after State: each replaced
+//                                         there, or added in that order; the rest of the body, even a
+//                                         line of the same name elsewhere, is untouched (K083)
 //   node .harness/tools/inbox.mjs wake --repo owner/name --issue <n>
 //                                         in Actions only (harness-inbox.yml, or hands-inbox.yml in the
 //                                         control repository): if that issue is a queued request not
@@ -46,7 +52,8 @@
 //
 // A request is an issue labelled `inbox`. Its body carries one hidden marker `<!-- inbox-id: … -->`
 // and these lines, which only this tool edits: ID, Source, Outcome, Responsible coordinator,
-// Covered by, State, Evidence. Replies and progress are comments on the issue; the sender reads the
+// Covered by, State, Evidence, and beside State the optional Last step, Next step and Progress (K083),
+// which a status page reads from the body alone. Replies and progress are comments on the issue; the sender reads the
 // result there. GH_TOKEN (or the session's own GitHub access) reads and writes the issues.
 
 import { resolve } from 'node:path';
@@ -54,7 +61,9 @@ import { fileURLToPath } from 'node:url';
 
 export const LABEL = 'inbox';
 export const STATES = ['queued', 'working', 'blocked', 'done'];
-const FIELDS = ['ID', 'Source', 'Outcome', 'Responsible coordinator', 'Covered by', 'State', 'Evidence'];
+const FIELDS = ['ID', 'Source', 'Outcome', 'Responsible coordinator', 'Covered by', 'State', 'Evidence', 'Last step', 'Next step', 'Progress'];
+/** The lines kept beside State (K083), in the order they stand after it. */
+export const STEP_FIELDS = ['Last step', 'Next step', 'Progress'];
 
 /** The issue body for a new request. */
 export function body(r) {
@@ -87,6 +96,52 @@ export function withState(text, value) {
 /** What a request's State line says for a move: the word, and for blocked its reason (the owner's status page
  *  shows what a request waits on from this line), cut to one line of at most 160 characters. */
 export const stateText = (to, note) => (to === 'blocked' && note ? `blocked: ${String(note).replace(/\s*\n\s*/g, ' ').trim().slice(0, 160)}` : to);
+
+/** The step lines a `state` move writes (K083), from its options: { 'Last step', 'Next step', 'Progress' }, each only
+ *  when given. Text is cut to one line of at most 160 characters (the last step's time comes after); the last step carries the time it was written;
+ *  progress is "<done>/<total>", whole numbers with 0 <= done <= total and total >= 1. A given option that is
+ *  empty, or that is the next flag (its value left out), is refused. */
+export function stepLines({ lastStep, nextStep, progress } = {}, now = new Date()) {
+  const line = (flag, v) => {
+    const t = String(v ?? '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
+    if (!t || /^--[a-z]/.test(t)) throw new Error(`${flag} needs a value (one line)`);
+    return Array.from(t).slice(0, 160).join('');   // by character, so an emoji is never split
+  };
+  const out = {};
+  if (lastStep !== undefined) out['Last step'] = `${line('--last-step', lastStep)} (${now.toISOString().replace(/\.\d{3}Z$/, 'Z')})`;
+  if (nextStep !== undefined) out['Next step'] = line('--next-step', nextStep);
+  if (progress !== undefined) {
+    const m = /^\s*(\d{1,6})\s*\/\s*(\d{1,6})\s*$/.exec(String(progress ?? ''));
+    if (!m || Number(m[2]) < 1 || Number(m[1]) > Number(m[2])) throw new Error(`--progress must be <done>/<total>, whole numbers, done no more than total and total at least 1 (got "${progress ?? ''}")`);
+    out.Progress = `${Number(m[1])} of ${Number(m[2])} done`;
+  }
+  return out;
+}
+/** The body with its step lines set (K083). Only the run of step lines standing directly after the State line is
+ *  theirs: a line there is replaced in place, a missing one is added to that run in STEP_FIELDS order. A line of the
+ *  same name anywhere else in the body (a card's own prose, a quoted example) is never touched. */
+export function withSteps(text, steps) {
+  const b = String(text || '');
+  const st = /^- \*\*State:\*\*.*$/m.exec(b);
+  if (!st) throw new Error('the request has no "State" line');
+  const start = st.index + st[0].length, rest = b.slice(start);
+  const run = /^(?:\r?\n- \*\*(?:Last step|Next step|Progress):\*\*[^\r\n]*)*/.exec(rest)[0];
+  const lines = [...run.matchAll(/(\r?\n)- \*\*(Last step|Next step|Progress):\*\*[^\r\n]*/g)].map((m) => ({ eol: m[1], f: m[2], text: m[0] }));
+  const eol = rest.startsWith('\r\n') ? '\r\n' : '\n';
+  for (const f of STEP_FIELDS) {
+    if (!(f in steps)) continue;
+    const v = String(steps[f]).replace(/\s*[\r\n]+\s*/g, ' ').trim();
+    const i = lines.findIndex((l) => l.f === f);
+    // string concatenation, never a replacement pattern, so a "$" in the value is kept as written
+    const line = { eol: i >= 0 ? lines[i].eol : eol, f };
+    line.text = `${line.eol}- **${f}:** ${v}`;
+    if (i >= 0) { lines[i] = line; continue; }
+    let at = 0;
+    lines.forEach((l, k) => { if (STEP_FIELDS.indexOf(l.f) < STEP_FIELDS.indexOf(f)) at = k + 1; });
+    lines.splice(at, 0, line);
+  }
+  return b.slice(0, start) + lines.map((l) => l.text).join('') + rest.slice(run.length);
+}
 
 /** The body with one field replaced. */
 export function setField(text, field, value) {
@@ -452,15 +507,19 @@ async function main() {
     const n = Number(opt('--issue')), to = opt('--to'), note = opt('--note');
     if (!STATES.includes(to) || to === 'queued') throw new Error(`--to must be working, blocked or done`);
     if ((to === 'done' || to === 'blocked') && !note) throw new Error(`--to ${to} needs --note (${to === 'done' ? 'the completion evidence' : 'the reason'})`);
+    // K083: validated before any read, so a bad option writes nothing
+    const given = (flag) => (argv.includes(flag) ? (opt(flag) ?? '') : undefined);
+    const steps = stepLines({ lastStep: given('--last-step'), nextStep: given('--next-step'), progress: given('--progress') });
     const i = await api('GET', `/repos/${repo}/issues/${n}`);
     // a request filed by hand (the label, no inbox-id) is a request too: its State line is added (K076)
     const hand = !i.pull_request && (i.labels || []).some((l) => (l.name ?? l) === LABEL) && trusted(i);
     const f = parse(i.body) || (hand ? { id: 'the request filed by hand', Source: null } : null);
     if (!f) throw new Error(`#${n} is not an inbox request (no inbox-id, and no \`${LABEL}\` label from a trusted author)`);
-    let text = withState(i.body, stateText(to, note));
+    let text = withSteps(withState(i.body, stateText(to, note)), steps);
     if (to === 'done') text = /^- \*\*Evidence:\*\*/m.test(text) ? setField(text, 'Evidence', note) : `${text.replace(/\s+$/, '')}\n- **Evidence:** ${String(note).replace(/\s*\n\s*/g, ' ').trim()}\n`;
     await api('PATCH', `/repos/${repo}/issues/${n}`, { body: text, ...(to === 'done' ? { state: 'closed', state_reason: 'completed' } : {}) });
-    await api('POST', `/repos/${repo}/issues/${n}/comments`, { body: `**${to}**${note ? `: ${note}` : ''}` });
+    const stepText = Object.entries(steps).map(([k, v]) => `\n- ${k}: ${v}`).join('');
+    await api('POST', `/repos/${repo}/issues/${n}/comments`, { body: `**${to}**${note ? `: ${note}` : ''}${stepText}` });
     console.log(`inbox: ${f.id} (#${n}) is ${to}`);
     // the sender waits on a finished or blocked request: its project starts now, not at its next morning
     const src = to === 'working' ? null : sourceOf(f.Source);
