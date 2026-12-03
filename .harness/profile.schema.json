@@ -187,6 +187,11 @@
         }
       }
     },
+    "gates": {
+      "description": "Optional (K084). Each gate's mode: off, observe (warns with what it would block; the default for every gate) or enforce (fails). Read from the base branch, so a pull request cannot change its own gate. harness-guard's gates: judge (a change to what judges it, or a weakened test, needs a `Review: <head sha> PASS` line), identity (every commit linked to a GitHub account), pre-pr (a `Ran: <sha> ... OK` line from `precheck.mjs --run`).",
+      "type": "object",
+      "additionalProperties": { "enum": ["off", "observe", "enforce"] }
+    },
     "trusted_actors": {
       "description": "Optional (K030, A21). The GitHub accounts, by numeric user ID, whose pull requests may change agent configuration (CLAUDE.md, AGENTS.md, .claude/**, .harness/**, .mcp.json, plugin code, git hooks): the owner and the hands App's bot user. harness-guard reads this list from the base branch; without it the guard only warns.",
       "type": "array",

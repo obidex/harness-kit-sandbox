@@ -5,6 +5,9 @@
 //   node .harness/tools/precheck.mjs [--root <dir>] [--base <ref>] [--text <file>]...   exit 1 on a problem
 //   node .harness/tools/precheck.mjs --install [--root <dir>]     a clone's own pre-commit and commit-msg hooks
 //   node .harness/tools/precheck.mjs --message <file>             (the commit-msg hook) the message carries no Claude attribution
+//   node .harness/tools/precheck.mjs --run [--root <dir>]         before a pull request opens (K084): the checks above, a git
+//        identity, then the profile's lint, build and test commands on the committed HEAD; prints `Ran: <sha> ... OK`
+//        for the description, which harness-guard's `pre-pr` gate reads
 //
 // What it holds, for THIS change only (the working tree, the index and the commits since the default branch;
 // --base names another starting point, as the pull request's base in CI):
@@ -80,6 +83,18 @@ export function check({ root, base, git, read, texts = [] }) {
   return out;
 }
 
+/** The profile's commands to run before a pull request opens, in order: lint, build, test; "none…" is skipped. */
+export function commandsToRun(profile) {
+  const c = profile?.commands || {};
+  return ['lint', 'build', 'test'].filter((k) => typeof c[k] === 'string' && c[k].trim() && !/^none\b/i.test(c[k].trim())).map((k) => [k, c[k]]);
+}
+/** The line a description carries once they passed. */
+export const ranLine = (sha, names) => `Ran: ${String(sha).slice(0, 7)} ${names.length ? names.join(' ') : 'precheck'} OK`;
+/** A git identity GitHub can link: a name, and an email that is not a placeholder. */
+export const identityProblem = (name, email) => (!String(name || '').trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email || '').trim())
+  ? `git has no usable identity (user.name "${String(name || '').trim()}", user.email "${String(email || '').trim()}"): set both (git config user.name / user.email) before committing; a placeholder becomes a co-author on the squash`
+  : null);
+
 /** The starting point of this change: --base, else where it left the default branch, else HEAD. */
 function startOf(git, given) {
   if (given) return given;
@@ -116,6 +131,27 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (opt('--message')) {
     const found = footerLines(readFileSync(opt('--message'), 'utf8'));
     if (found.length) { plainFail('precheck O09', `The commit message carries Claude attribution (${found[0].slice(0, 80)}): take the line out`); process.exit(1); }
+    process.exit(0);
+  }
+  if (argv.includes('--run')) {
+    const problems = check({ root, base: startOf(git, opt('--base')), git, read, texts: [] });
+    const idp = identityProblem(git(['config', 'user.name']), git(['config', 'user.email']));
+    if (idp) problems.push(['K084', idp]);
+    if ((git(['status', '--porcelain']) || '').trim()) problems.push(['K084', 'the working tree has uncommitted or untracked changes: commit them (or ignore them) first, so the line names what was tested']);
+    for (const [rule, line] of problems) plainFail(`precheck ${rule}`, line);
+    if (problems.length) process.exit(1);
+    let profile = null;
+    try { profile = JSON.parse(read('.harness/profile.json') || 'null'); } catch { /* reported by check() */ }
+    const cmds = commandsToRun(profile);
+    for (const [name, cmd] of cmds) {
+      const t = Date.now();
+      try { execFileSync('bash', ['-c', cmd], { cwd: root, stdio: 'inherit' }); } catch {
+        plainFail('precheck K084', `${name} failed (${cmd.slice(0, 120)}): fix it before the pull request opens`);
+        process.exit(1);
+      }
+      console.log(`precheck: ${name} passed in ${((Date.now() - t) / 1000).toFixed(0)} s`);
+    }
+    console.log(ranLine((git(['rev-parse', 'HEAD']) || '').trim(), cmds.map(([n]) => n)));
     process.exit(0);
   }
   const texts = all('--text').map((f) => ({ name: f, text: readFileSync(f, 'utf8') }));
