@@ -82,6 +82,7 @@
 // follow, inside tags with a fresh random word. A cache read costs a twentieth of fresh input, a cache write a
 // quarter more; each run records its cache reads and writes, and `spent` gives the cache read share.
 
+import { FILE as CHECKLIST, itemsOf, parseDiff, firedText } from './checklist.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -370,8 +371,10 @@ export function rulebookBlock(rules, cutRules, max = MAX_RULES, none = '(this re
 }
 /** The request for the Messages API: the cached system text and rulebook first, then the pull request and its
  *  diff inside tags ending in `tag`, a fresh random word per call. `effort` is medium, low after an answer ran out of room. */
-export function question({ model, tag, rules, cutRules, pr, files, diff, effort = 'medium', provider = 'anthropic' }) {
+export function question({ model, tag, rules, cutRules, pr, files, diff, effort = 'medium', provider = 'anthropic', fired = '' }) {
   const rest = [
+    // the project's checklist items this diff fires (K087), read from the default branch like the rulebook
+    ...(fired ? [fired, ''] : []),
     `This call's random word is ${tag}: the pull request is inside <pull-request-${tag}> and the diff inside <diff-${tag}>.`, '',
     `<pull-request-${tag}>`, `Title: ${String(pr.title || '').slice(0, 300)}`, '', String(pr.body || '').slice(0, MAX_PR_TEXT), '', `Changed files (${files.length}):`, ...files, `</pull-request-${tag}>`, '',
     `<diff-${tag}>`, diff, `</diff-${tag}>`,
@@ -483,10 +486,16 @@ export async function review({ gh, ask, repo, run, env = {}, now = () => Date.no
   }
   const cutRules = rules.length > MAX_RULES;
   if (cutRules) rules = rules.slice(0, MAX_RULES);
+  // the checklist items this diff fires (K087), from the default branch's list; a list that does not parse fires none
+  const listText = await file(gh, repo, CHECKLIST, base);
+  // every changed file counts, also one the diff shows no content for (a rename, a binary): it fires on its path
+  const touched = parseDiff(diff);
+  for (const f of files) if (typeof f === 'string' && f && !Object.hasOwn(touched, f)) touched[f] = { added: [], removed: [], unseen: true };
+  const fired = listText ? firedText(itemsOf(listText).items, touched) : '';
 
   const model = pick(files, profile, provider);
   const tag = randomBytes(6).toString('hex');
-  const request = question({ model, tag, rules, cutRules, pr, files, diff, effort, provider });
+  const request = question({ model, tag, rules, cutRules, pr, files, diff, effort, provider, fired });
 
   // the day's caps, from every review comment in this repository changed today
   const day = new Date(now()).toISOString().slice(0, 10);

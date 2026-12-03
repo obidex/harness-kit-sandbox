@@ -8,7 +8,7 @@
 //   node .harness/tools/precheck.mjs --run [--root <dir>]         before a pull request opens (K084): the checks above, a git
 //        identity, then the profile's lint, build and test commands on the committed HEAD; prints `Ran: <sha> ... OK`
 //        for the description, which harness-guard's `pre-pr` gate reads; with the profile's `verify` checks, also
-//        `verify.mjs run` for what this change touched (K085)
+//        `verify.mjs run` for what this change touched (K085), and names the checklist items it fires (K087)
 //
 // What it holds, for THIS change only (the working tree, the index and the commits since the default branch;
 // --base names another starting point, as the pull request's base in CI):
@@ -164,6 +164,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.stdout.write(out);
       // the Ran line says verify only when a check actually ran
       if (/^Verified: /m.test(out)) names.push('verify');
+    }
+    // the checklist items this change fires (K087): what to look at before the pull request opens; it never fails
+    if (existsSync(join(root, '.harness/checklist.json'))) {
+      try { process.stdout.write(execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'checklist.mjs'), 'fire', '--root', root, ...(opt('--base') ? ['--base', opt('--base')] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26, timeout: 60000 })); }
+      catch (e) { console.log(`precheck: the checklist items were not named (${String(e.stderr || e.message).trim().split('\n')[0].slice(0, 300)}); run node .harness/tools/checklist.mjs fire to see why`); }
     }
     console.log(ranLine((git(['rev-parse', 'HEAD']) || '').trim(), names));
     process.exit(0);
