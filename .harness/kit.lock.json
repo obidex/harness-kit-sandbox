@@ -1,16 +1,16 @@
 {
-  "version": "0.72.0",
-  "commit": "4b7f9e7e5545edb885a30bc19a5d921f1bd6c8e8",
+  "version": "0.73.0",
+  "commit": "067d04ae7206e88b164ad0c926aa88e973cc9997",
   "source": "https://github.com/obidex/harness-kit",
   "previous": {
-    "version": "0.71.1",
-    "commit": "afc40cfde0488bf63ed370dbe0055bf578023ee1"
+    "version": "0.72.0",
+    "commit": "4b7f9e7e5545edb885a30bc19a5d921f1bd6c8e8"
   },
   "files": {
     ".claude/skills/correct/SKILL.md": "348beacd40cb85f1d8d32e5c243afe3ff8763651176e2b1a4219f916c3396070",
     ".claude/skills/inbox/SKILL.md": "1cc92ca474b09b2602871ee3788a819e7ce2e6b246d58e1fcc6a7730499ecb43",
     ".github/workflows/harness-audit.yml": "d0ec689c2415e51b17fd31960c10c4f3a11c16c09835e33cd6c1c807585305b0",
-    ".github/workflows/harness-guard.yml": "ccc06742cda8c304e00f3434461e0fdc723a214d28943ac56d5551c14d3c2e80",
+    ".github/workflows/harness-guard.yml": "5ac6392d49aa7b78b720fa52a06a4aa7b55ab6a07ba6c21ba8d9c4799e133141",
     ".github/workflows/harness-inbox.yml": "9e82c5debcf5bf9e244561efc0f512ea880060dab27c4d2a12cdb514f95adc0a",
     ".github/workflows/harness-rerun.yml": "91d942ad3d77fe5c1b064ae22518a7c090a5d358466f3f1399a7e9d9688ddc5d",
     ".github/workflows/harness-review.yml": "23c501cf1a1adb9f8eb67a01d6f226e819ce67357a5d13f88cd051a459ff9173",
@@ -41,7 +41,7 @@
     ".harness/permission-line.md": "e1bb6e2ee76a6fd772af7dec66d97990e8e7bed6077930420e85d3fb7011f480",
     ".harness/presets/public-website.md": "35022777337e07dbbd0081cbe1d2838330dd3de9c67dcc307eff87651354d922",
     ".harness/presets/web-app.md": "57f218dd1f2fa3d889ee44ca549fd3d0d6b16f72829bec56c04fa22831af52fd",
-    ".harness/profile.schema.json": "3e2118cee0f8e4757acb0740e5675b4df51f1ec6f8a3b9880b79ab0e08e52d6e",
+    ".harness/profile.schema.json": "5069d046fcd7996aa94ade39b0688d6767059f16dc6b81c631fe41184f16d088",
     ".harness/project-specific.md": "0a1c4585385dbb7d302ba878870a53e2e0c91e810756c490ee13819757886a67",
     ".harness/README.md": "89d2e82ed08696f7a50441bd005031bcc81bcfc2a951d3d8c26d59ccf715b2ea",
     ".harness/review.md": "6880c18c77b9e91e92c294dc4e1dcfd83d6d9db127810d8f878cab628db800f4",
@@ -56,7 +56,7 @@
     ".harness/tools/ci-repeats.mjs": "b3f2ab758a607aa1d006dfb7055906b16b97344179cb234be0fce56ab4798c16",
     ".harness/tools/decisions.mjs": "077bdf7580f0eeb0eff969a40ce48d7a4512796c05550cc3063e305d0c30f9fb",
     ".harness/tools/explain.mjs": "d461fe9590dd9e999ccd556445ba80c26cf36903d53471c9c4ff93e474ed577f",
-    ".harness/tools/guard.mjs": "d3d6141adc09fec9cd9427212ff858443c9bd51b8c63c116cf6758cbe3e74205",
+    ".harness/tools/guard.mjs": "985d7cb67922ce91d3b5f7d6c322ffca9429ecfef3eaa15eb1ffa42a5503cd05",
     ".harness/tools/guide.mjs": "e21a69adb8a7da0ba8f1b62b8e74fd84876947db0b0e954f09ed7882b50a3435",
     ".harness/tools/hands.mjs": "335785e570f1f080db00507afb4b3d97b4c53b2ef72b240dcb4feda5d09f5951",
     ".harness/tools/harness.mjs": "e4732ca8700d4480124042acfe04e20ad62c7df98f0929ad82b170d2d631c44d",
@@ -68,7 +68,7 @@
     ".harness/tools/owner-step.mjs": "607dc3f9ab19774b574788592919493d7bcc094416eb01460353e30e637c9f0a",
     ".harness/tools/panel.mjs": "8216a7f49d41d6f0794cda2a17aafcd622559f71e94106ea3b7e772fc13a8324",
     ".harness/tools/papercut.mjs": "65cfe5a95016ef9a32678587645d2500aa4ad7ab3bb0d575cb27b86fa533d636",
-    ".harness/tools/precheck.mjs": "9309d2842d1dc44808d5b27fe65371fb18dedcf5903036e42482f42ba017811f",
+    ".harness/tools/precheck.mjs": "558d800b8a8b039ad20f5a02fc6d4c399c110c009ecad1ae3d9dc864513be410",
     ".harness/tools/rerun.mjs": "02bb3cb76937139ad1aa81365b7323f6f21b7c4818dc924590321c44af1b179e",
     ".harness/tools/review.mjs": "ee312c8fe675ac93dd78c1fdcef8c2950e69b4fb5338c76dfcd292a44065be5f",
     ".harness/tools/scope.mjs": "35f37eb7cdbbeb8ce018e77b37a5c94c305911b63220f030c36ab02a4a640706",
@@ -81,7 +81,7 @@
     ".harness/tools/usage.mjs": "5c23e92522cdf2d37392b209429d5deb16ad2fbc0bb4cb86c9c061a4d56f2034",
     ".harness/tools/wake.mjs": "6fd2dfbe373c36278808d38b8e4df60eb93c0ed0a67eef54b59c93c5271459fd",
     ".harness/usage.md": "8ae26090284beef28fbd98ec2b0f070dde7c084ad16dcbdf8c872a7a6e200f1e",
-    ".harness/VERSION": "d56671526b75a2599b2541e0695b7208dcce3f70b6ee8097f9b7c27e85d44343",
+    ".harness/VERSION": "06cbf5d9f26b8c25dcbfef7504b545f579be8f29a3f7f22580e763c433f0eb57",
     ".harness/wake.md": "15fa8640e8c5df3243a45de14ba9c1649005ff2cd3fa3c5216edf7883a983fd5"
   }
 }

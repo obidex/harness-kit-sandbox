@@ -6,7 +6,9 @@
 #   2. a change to agent configuration (CLAUDE.md, AGENTS.md, .claude/**, .harness/**, .mcp.json,
 #      plugin code, git hooks) passes only when every author is in the profile's trusted_actors;
 #   3. the pull request's description carries no Claude footer (O09, K044): the live body is re-read for
-#      up to 90 s so the scrubber can remove one first; one it cannot remove blocks the merge.
+#      up to 90 s so the scrubber can remove one first; one it cannot remove blocks the merge;
+#   4. a change cannot touch its own judge (K084): its gates `judge`, `identity` and `pre-pr` observe (warn
+#      with what they would block) until the base branch's profile sets one to enforce.
 # The guard's code, its gitleaks config and the trusted list come from the base branch; the PR's commits
 # are only read, never run. This workflow file itself runs from the PR (pull_request), so a change under
 # .github/ is judged like agent configuration, and a session never merges an untrusted PR that touches
@@ -96,3 +98,15 @@ jobs:
             exit 0
           fi
           node base/.harness/tools/guard.mjs pr-body --repo "$REPO" --pr "$PR"
+      - name: A change cannot touch its own judge (K084; each gate observes until the profile says enforce)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if ! grep -q 'judgeFindings' base/.harness/tools/guard.mjs 2>/dev/null; then
+            echo "::warning::the judge gates arrive with this kit update; they run from the next pull request"
+            exit 0
+          fi
+          node base/.harness/tools/guard.mjs judge --repo "$REPO" --pr "$PR" --profile base/.harness/profile.json --lock base/.harness/kit.lock.json
