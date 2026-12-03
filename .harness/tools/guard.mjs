@@ -107,7 +107,7 @@ export function verdict({ pr, commits, files, trusted }) {
 
 // --- judge (K084): a change cannot touch its own judge ------------------------------------------------
 /** What judges a change: the reviewer's rules, the rulebook, CI and settings, the gates' own profile. */
-export const JUDGE = /(^|\/)(REVIEW\.md|AGENTS\.md|CLAUDE\.md)$|(^|\/)\.claude\/(agents\/|settings\.json$)|^\.github\/|^\.harness\/(profile\.json|kit\.lock\.json)$|^\.harness\/tools\/|^\.gitleaks\.toml$|(^|\/)(vitest|jest|playwright)\.config\.[cm]?[jt]s$/;
+export const JUDGE = /(^|\/)(REVIEW\.md|AGENTS\.md|CLAUDE\.md)$|(^|\/)\.claude\/(agents\/|settings\.json$)|^\.github\/|^\.harness\/(profile\.json|kit\.lock\.json|checklist\.json)$|^\.harness\/tools\/|^\.gitleaks\.toml$|(^|\/)(vitest|jest|playwright)\.config\.[cm]?[jt]s$/;
 /** Test files: a test folder, *.test|spec|verify.* or a test-*.mjs|js|sh script. */
 export const TEST = /(^|\/)(tests?|__tests__|e2e)\/|\.(test|spec|verify)\.[cm]?[jt]sx?$|(^|\/)test-[^/]+\.(mjs|cjs|js|sh)$/;
 /** A line that asserts or declares a check. */
