@@ -55,6 +55,9 @@ import { fileURLToPath } from 'node:url';
 import { footerLines } from './scrub.mjs';
 import { ghClient, ghPages, plainFail } from './lib.mjs';
 
+/** Author-written text made safe for a log line: no control characters, no workflow command. */
+const plain = (t) => String(t ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/::/g, ': :').replace(/##\[/g, '## [').slice(0, 300);
+
 /** Paths whose content agents load or execute. */
 // .github/ too: a PR that edits its own workflows could replace this very check (it runs from the PR's
 // merge ref on pull_request), so a workflow change is judged like agent configuration
@@ -115,7 +118,9 @@ export const ASSERT = /\b(expect|assert(?:\.\w+)?|ok|check|should)\s*\(|\b(it|te
 /** A line that silences a check: a skip or only, an x-prefixed test, an assertion of a constant. */
 export const SILENCE = /\b(it|test|describe)\.(skip|only|todo)\s*\(|\bx(it|test|describe)\s*\(|\b(ok|assert|expect)\s*\(\s*(true|1|!0)\s*[,)]/;
 export const MODES = ['off', 'observe', 'enforce'];
-export const GATES = ['judge', 'identity', 'pre-pr'];
+export const GATES = ['judge', 'identity', 'pre-pr', 'stamp'];
+/** Kinds a `Verified:` stamp may name (K088): how the change was checked; `none` is an honest stamp, listed by `stamp.mjs`. */
+export const STAMPS = ['verify', 'rehearsal', 'review', 'none'];
 /** A gate's mode from the base profile: anything unset or unknown is observe (every new gate starts there). */
 export const gateMode = (profile, gate) => (MODES.includes(profile?.gates?.[gate]) ? profile.gates[gate] : 'observe');
 /** Assertion lines a test file's patch removes beyond those it adds; a deleted test counts its own lines, an unread patch counts 1. */
@@ -139,14 +144,18 @@ export function weakens(f) {
 export function records(body) {
   // fenced blocks (``` or ~~~, an unclosed one to the end), HTML comments and indented code never count
   const lines = String(body || '').replace(/<!--[\s\S]*?(-->|$)/g, '').replace(/^(```|~~~)[\s\S]*?(^\1|(?![\s\S]))/gm, '').split(/\r?\n/).filter((l) => !/^( {4}|\t)/.test(l));
-  const reviews = [], ran = [];
+  const reviews = [], ran = [], verified = [], reasons = [];
   for (const l of lines) {
+    let v = l.match(/^\s*(?:[-*]\s+)?\**Verified:?\**\s+`?([0-9a-f]{7,40})`?\s+(verify|rehearsal|review|none)\b\s*(.*)$/i);
+    if (v) verified.push({ sha: v[1].toLowerCase(), kind: v[2].toLowerCase(), what: v[3].trim().slice(0, 200) });
+    v = l.match(/^\s*(?:[-*]\s+)?\**Gate-reason:?\**\s+([a-z-]+):?\s+(\S.*)$/i);
+    if (v) reasons.push({ gate: v[1].toLowerCase(), why: plain(v[2].trim()) });
     let m = l.match(/^\s*(?:[-*]\s+)?\**Review:?\**\s+`?([0-9a-f]{7,40})`?\s+(PASS|BLOCK)(?![-\w])/i);
     if (m) reviews.push({ sha: m[1].toLowerCase(), verdict: m[2].toUpperCase() });
     m = l.match(/^\s*(?:[-*]\s+)?\**Ran:?\**\s+`?([0-9a-f]{7,40})`?\s.*\bOK\b/i);
     if (m && !/\bFAIL/i.test(l)) ran.push(m[1].toLowerCase());
   }
-  return { reviews, ran };
+  return { reviews, ran, verified, reasons };
 }
 /**
  * The three gates' findings for one pull request (pure). pr: { head: { sha }, body }; files: GitHub's PR files
@@ -163,8 +172,8 @@ export function judgeFindings({ pr, files, commits, kitManaged = [], reviews: gh
   const short = head.slice(0, 7);
   const touched = [...new Set(files.flatMap((f) => [f.filename, f.previous_filename]).filter((p) => p && JUDGE.test(p) && !(bot && (kit.has(p) || (/^\.harness\//.test(p) && p !== '.harness/profile.json')))))];
   const weakened = files.filter((f) => weakens(f) > 0).map((f) => f.filename);
-  const { reviews, ran } = records(pr?.body);
-  const out = { judge: [], judgeEnforce: [], identity: [], 'pre-pr': [], touched, weakened };
+  const { reviews, ran, verified } = records(pr?.body);
+  const out = { judge: [], judgeEnforce: [], identity: [], 'pre-pr': [], stamp: [], touched, weakened };
   if (touched.length || weakened.length) {
     const what = [touched.length ? `changes what judges it (${touched.slice(0, 5).join(', ')}${touched.length > 5 ? ' and more' : ''})` : '',
       weakened.length ? `removes checks from or deletes tests (${weakened.slice(0, 5).join(', ')})` : ''].filter(Boolean).join(' and ');
@@ -184,6 +193,7 @@ export function judgeFindings({ pr, files, commits, kitManaged = [], reviews: gh
     }
   }
   const shas = commits.map((c) => String(c.sha).toLowerCase());
+  if (!bot && !verified.some((v) => shas.some((s) => s.startsWith(v.sha)))) out.stamp.push(`the description has no \`Verified: <sha> verify|rehearsal|review|none <what>\` line naming one of its commits: say how this change was checked (\`none\` is allowed and is listed)`);
   if (!bot && !ran.some((r) => shas.some((s) => s.startsWith(r)))) out['pre-pr'].push(`the description has no \`Ran: <sha> ... OK\` line naming one of its commits: run \`node .harness/tools/precheck.mjs --run\` before opening the pull request and paste its last line`);
   return out;
 }
@@ -222,7 +232,13 @@ async function prBody() {
   }
 }
 
-/** judge: the three gates (K084), each in its base-branch mode. */
+/**
+ * Whether an enforce finding passes, flagged (K088): after two blocks on earlier heads of the same pull request
+ * the third passes, so no thread is stuck forever. Never for `judge`, whose way out is another account's review.
+ */
+export const escapes = (gate, mode, priorBlocks) => mode === 'enforce' && gate !== 'judge' && priorBlocks >= 2;
+
+/** judge: the gates (K084, K088), each in its base-branch mode. */
 async function judgeCmd() {
   const repo = opt('--repo'), n = opt('--pr'), profilePath = opt('--profile');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !/^\d+$/.test(n || '')) throw new Error('--repo owner/name and --pr N are required');
@@ -234,23 +250,77 @@ async function judgeCmd() {
   const reviews = gateMode(profile, 'judge') === 'enforce' ? await all(`/repos/${repo}/pulls/${n}/reviews`, 3) : [];
   const f = judgeFindings({ pr, files, commits, kitManaged, reviews });
   f.judge = gateMode(profile, 'judge') === 'enforce' ? f.judgeEnforce : f.judge;
+  const { reasons } = records(pr?.body);
+  // blocks so far: earlier heads of this pull request whose harness-guard check failed (read only when an enforce gate finds something)
+  let prior = null;
+  const priorBlocks = async () => {
+    if (prior !== null) return prior;
+    const head = String(pr.head?.sha || '').toLowerCase();
+    const earlier = commits.map((c) => String(c.sha).toLowerCase()).filter((s) => s !== head).slice(-20);
+    const runs = await Promise.all(earlier.map((s) => get(`/repos/${repo}/commits/${s}/check-runs?check_name=harness-guard&per_page=20`).catch(() => ({ check_runs: [] }))));
+    return (prior = runs.filter((r) => (r.check_runs || []).some((c) => c.conclusion === 'failure')).length);
+  };
   let blocked = 0;
+  const failed = [];
   for (const gate of GATES) {
     const mode = gateMode(profile, gate);
     if (mode === 'off') { console.log(`guard: ${gate} is off`); continue; }
     if (!f[gate].length) { console.log(`guard: ${gate} (${mode}) passes`); summary(`- ${gate} (${mode}): passes.`); continue; }
-    for (const why of f[gate]) {
+    const reason = reasons.filter((r) => r.gate === gate).map((r) => r.why).pop() || '';
+    const escape = mode === 'enforce' && escapes(gate, mode, await priorBlocks());
+    for (const raw of f[gate]) {
+      const why = plain(raw); // file names and author names reach here: no workflow command in a log line
       // one parseable line per finding: the observe log stage 5 reads before a gate is enforced
-      console.log(`guard-gate: ${JSON.stringify({ gate, mode, repo, pr: Number(n), sha: String(pr.head?.sha || '').slice(0, 12), why })}`);
-      if (mode === 'enforce') { blocked++; console.log(`guard: FAIL ${gate}: ${why}`); summary(`- **FAIL** ${gate}: ${why}`); }
-      else { console.log(`::warning title=harness-guard ${gate} (observe)::would block: ${why}`); summary(`- ${gate} (observe, would block): ${why}`); }
+      console.log(`guard-gate: ${JSON.stringify({ gate, mode, repo, pr: Number(n), sha: String(pr.head?.sha || '').slice(0, 12), why, ...(reason ? { reason } : {}), ...(escape ? { escaped: true } : {}) })}`);
+      const said = reason ? ` (its written reason: ${plain(reason)})` : '';
+      if (escape) { console.log(`::warning title=harness-guard ${gate} (passed after two blocks, flagged)::${why}${said}`); summary(`- **FLAGGED** ${gate}: passed after two blocks on earlier commits: ${why}${said}`); }
+      else if (mode === 'enforce') { blocked++; failed.push(why); console.log(`guard: FAIL ${gate}: ${why}${said}`); summary(`- **FAIL** ${gate}: ${why}${said}`); }
+      else { console.log(`::warning title=harness-guard ${gate} (observe)::would block: ${why}${said}`); summary(`- ${gate} (observe, would block): ${why}${said}`); }
     }
   }
-  if (blocked) { plainFail('harness-guard', `${blocked} gate finding(s); the first: ${[...f.judge, ...f.identity, ...f['pre-pr']].find(Boolean).slice(0, 160)}`); process.exit(1); }
+  if (blocked) { plainFail('harness-guard', `${blocked} gate finding(s); the first: ${failed[0].slice(0, 160)}`); process.exit(1); }
+}
+
+/** The guard-gate lines in a job's log text (pure): the parsed findings. */
+export function gateLines(text) {
+  const out = [];
+  for (const l of String(text || '').split(/\r?\n/)) {
+    const m = l.match(/(?:^|\s)guard-gate: (\{.*\})\s*$/);
+    if (!m) continue;
+    try { const j = JSON.parse(m[1]); if (j && typeof j.gate === 'string') out.push(j); } catch { /* not a line the guard wrote */ }
+  }
+  return out;
+}
+
+/** log (K088): what each gate blocked or would have blocked, read from harness-guard's runs, before a gate is enforced. */
+async function logCmd() {
+  const repo = opt('--repo'), since = opt('--since') || new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10), only = opt('--gate');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new Error('usage: guard.mjs log --repo owner/name [--since YYYY-MM-DD] [--gate name] [--json]');
+  const { items: runs, cut } = await ghPages(github, `/repos/${repo}/actions/workflows/harness-guard.yml/runs?event=pull_request&created=%3E%3D${since}`, { max: 5, key: 'workflow_runs' });
+  if (cut) console.log(`guard log: more than ${runs.length} runs since ${since}; only the newest ${runs.length} are read: name a later --since`);
+  const found = [];
+  let read = 0;
+  for (const run of runs) {
+    const { jobs } = await get(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=20`);
+    for (const job of (jobs || []).filter((j) => j.name === 'harness-guard')) {
+      let text = '';
+      try { text = await github('GET', `/repos/${repo}/actions/jobs/${job.id}/logs`, null, { raw: true }); read++; } catch { continue; }
+      for (const g of gateLines(text)) if (!only || g.gate === only) found.push({ ...g, run: run.id, at: run.created_at });
+    }
+  }
+  if (argv.includes('--json')) { console.log(JSON.stringify(found)); return; }
+  console.log(`guard log: ${repo}, ${runs.length} harness-guard run(s) since ${since}, ${read} log(s) read, ${found.length} finding(s)`);
+  for (const gate of [...new Set(found.map((g) => g.gate))]) {
+    const f = found.filter((g) => g.gate === gate);
+    const prs = [...new Set(f.map((g) => g.pr))];
+    console.log(`- ${gate}: ${f.length} finding(s) on ${prs.length} pull request(s) (${[...new Set(f.map((g) => g.mode))].join(', ')})${f.some((g) => g.escaped) ? `, ${f.filter((g) => g.escaped).length} passed flagged` : ''}`);
+    for (const pr of prs.slice(0, 20)) { const g = f.filter((x) => x.pr === pr).at(-1); console.log(`  #${pr} ${String(g.at).slice(0, 10)} ${g.sha}: ${String(g.why).slice(0, 160)}${g.reason ? ` (reason: ${String(g.reason).slice(0, 80)})` : ''}`); }
+  }
 }
 
 async function main() {
   if (argv[0] === 'judge') return judgeCmd();
+  if (argv[0] === 'log') return logCmd();
   if (argv[0] === 'pr-body') return prBody();
   if (argv[0] !== 'agent-config') throw new Error('usage: guard.mjs agent-config --repo owner/name --pr N --profile <base profile.json> | pr-body --repo owner/name --pr N [--wait 90] | judge --repo owner/name --pr N --profile <base profile.json>');
   const repo = opt('--repo'), n = opt('--pr'), profilePath = opt('--profile');
