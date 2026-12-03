@@ -1,16 +1,19 @@
 # Kit-managed (Harness Kit): installed and updated by .harness/tools/harness.mjs; never edit here.
 # Action group: auto (it checks, reports, alerts or wakes by itself; .harness/tools/actions.mjs)
 # Runs on the chore lane: CHORE_RUNNER when set, else RUNNER (K059, .harness/ci.md).
-# One automatic re-run of a failed check that does not block the merge (K075; .harness/tools/rerun.mjs).
-# When a pull-request workflow named below fails on its first attempt, none of its failed jobs is a
-# required check, and no required check on the pull request's head has failed, its failed jobs run once
-# more before anyone is told: a GitHub hiccup (one 502 on one read) clears by itself. A second failure
-# stays red, as it should; a required check's failure is never re-run here.
+# Two jobs on a failed pull-request run. rerun: one automatic re-run of a failed check that does not block the
+# merge (K075; .harness/tools/rerun.mjs). When a pull-request workflow named below fails on its first attempt,
+# none of its failed jobs is a required check, and no required check on the pull request's head has failed, its
+# failed jobs run once more before anyone is told: a GitHub hiccup (one 502 on one read) clears by itself. A
+# second failure stays red, as it should; a required check's failure is never re-run here. rounds (K086,
+# .harness/tools/rounds.mjs): on every failed attempt, the pushes in a row on which the same check failed; at
+# three, hand over (gate `rounds`, observe by default).
 # The pull request is data: this runs from the default branch (workflow_run), checks out only the default
-# branch's .harness/tools, never the pull request, and its only write is GitHub's re-run of that run.
-# A fork's run, a run that did not fail and a second attempt start no job.
-# Cost (O13): nothing for a run that did not fail (no job starts); one short job per failed first
-# attempt, on the self-hosted CHORE_RUNNER or RUNNER where one is set, else about one GitHub-hosted minute.
+# branch's .harness/tools, never the pull request. rerun's only write is GitHub's re-run of that run; rounds
+# writes only in enforce (one hand-over comment and the label `wake`). A fork's run and a run that did not fail
+# start no job; a second attempt starts only rounds.
+# Cost (O13): nothing for a run that did not fail (no job starts); up to two short jobs per failed run, on the
+# self-hosted CHORE_RUNNER or RUNNER where one is set, else about one GitHub-hosted minute each.
 # A pull-request workflow with another name is not watched.
 name: harness-rerun
 
@@ -56,3 +59,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .harness/tools/rerun.mjs
+
+  # Three fix rounds, then stop and hand over (K086, core C24; .harness/tools/rounds.mjs). On every failed
+  # attempt of a pull request's run (the first or the re-run), it counts the pushes on which the same check
+  # failed in a row; at three, the gate `rounds` (the base profile's `gates`, observe by default) warns that it
+  # would hand over, or, in enforce, writes one hand-over comment and sets `wake` for the project's coordinator.
+  # It re-runs nothing. Cost: one short job per failed run, on the chore lane.
+  rounds:
+    name: harness-rounds
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.event, 'pull_request') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ${{ vars.CHORE_RUNNER || vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 3
+    permissions:
+      actions: read        # the failed run's jobs
+      checks: read         # each pushed head's checks
+      contents: read       # the default branch's tools and profile
+      pull-requests: write # enforce only: the hand-over comment
+      issues: write        # enforce only: the label `wake`
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .harness/tools
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Three fix rounds, then hand over
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .harness/tools/rounds.mjs
