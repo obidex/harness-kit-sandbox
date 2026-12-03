@@ -187,6 +187,30 @@
         }
       }
     },
+    "verify": {
+      "description": "Optional (K085). The checks that start and drive the real thing, each with the paths that call for it (verify.mjs select|run), and the feature map: a Markdown table `| path a user takes | what they see | check id |`, which is also the reviewer's rubric (verify.mjs map).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checks"],
+      "properties": {
+        "features": { "type": "string", "minLength": 1 },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "paths", "run"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+              "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "run": { "type": "string", "minLength": 1 },
+              "shows": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "gates": {
       "description": "Optional (K084). Each gate's mode: off, observe (warns with what it would block; the default for every gate) or enforce (fails). Read from the base branch, so a pull request cannot change its own gate. harness-guard's gates: judge (a change to what judges it, or a weakened test, needs a `Review: <head sha> PASS` line), identity (every commit linked to a GitHub account), pre-pr (a `Ran: <sha> ... OK` line from `precheck.mjs --run`).",
       "type": "object",

@@ -7,7 +7,8 @@
 //   node .harness/tools/precheck.mjs --message <file>             (the commit-msg hook) the message carries no Claude attribution
 //   node .harness/tools/precheck.mjs --run [--root <dir>]         before a pull request opens (K084): the checks above, a git
 //        identity, then the profile's lint, build and test commands on the committed HEAD; prints `Ran: <sha> ... OK`
-//        for the description, which harness-guard's `pre-pr` gate reads
+//        for the description, which harness-guard's `pre-pr` gate reads; with the profile's `verify` checks, also
+//        `verify.mjs run` for what this change touched (K085)
 //
 // What it holds, for THIS change only (the working tree, the index and the commits since the default branch;
 // --base names another starting point, as the pull request's base in CI):
@@ -27,7 +28,7 @@
 // Every problem is one plain line (what failed and the next step), on GitHub Actions also an error annotation.
 
 import { readFileSync, existsSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { load, folderFor, movedWordForWord, diffParts, problems as registerProblems, logPath } from './decisions.mjs';
@@ -151,7 +152,20 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
       console.log(`precheck: ${name} passed in ${((Date.now() - t) / 1000).toFixed(0)} s`);
     }
-    console.log(ranLine((git(['rev-parse', 'HEAD']) || '').trim(), cmds.map(([n]) => n)));
+    // then the real thing for the kind of change (verify.mjs, K085), when the profile names its checks
+    const names = cmds.map(([n]) => n);
+    if (profile?.verify?.checks?.length) {
+      let out = '';
+      try { out = execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'verify.mjs'), 'run', '--root', root, ...(opt('--base') ? ['--base', opt('--base')] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 26 }); } catch (e) {
+        process.stdout.write(String(e.stdout || ''));
+        plainFail('precheck K085', 'verify failed: the change is not verified (node .harness/tools/verify.mjs run shows which check)');
+        process.exit(1);
+      }
+      process.stdout.write(out);
+      // the Ran line says verify only when a check actually ran
+      if (/^Verified: /m.test(out)) names.push('verify');
+    }
+    console.log(ranLine((git(['rev-parse', 'HEAD']) || '').trim(), names));
     process.exit(0);
   }
   const texts = all('--text').map((f) => ({ name: f, text: readFileSync(f, 'utf8') }));
