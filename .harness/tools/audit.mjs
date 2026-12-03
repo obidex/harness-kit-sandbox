@@ -17,6 +17,7 @@
 // PASS. Rules whose Verify column is judgment-only are UNKNOWN here with "judgment review" as the
 // evidence; `.harness/audit/judgment-review.md` settles them by sampling recent work.
 
+import { retriesIn } from './rounds.mjs';
 import { readFileSync, existsSync, writeFileSync, readdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -350,8 +351,13 @@ const checks = {
         if (/\b(it|test|describe)\.skip\s*\(|\bx(it|describe)\s*\(/.test(l)) skip.push(`${f}:${i + 1}`);
       });
     }
-    if (only.length) return [FAIL, `.only in ${short(only.join(', '))}`];
-    if (skip.length) return [FAIL, `${skip.length} skipped test(s): ${short(skip.join(', '), 300)} (each needs a recorded reason; judgment review)`];
+    // a flake retried until green (K086): a test runner told to try a failed test again
+    const retry = tracked.flatMap((f) => (/(^|\/)((playwright|vitest|jest|cypress)\.config\.[cm]?[jt]s|package\.json)$/.test(f) ? retriesIn(f, read(f)) : []));
+    // observe first (K086): a retrying test runner is named, never red, until a later release makes it FAIL
+    const retryNote = retry.length ? `; failed tests are retried until green in ${short(retry.join(', '), 200)}: a flake gets its root cause, or the test is deleted with the reason written (K086, observe)` : '';
+    if (only.length) return [FAIL, `.only in ${short(only.join(', '))}${retryNote}`];
+    if (skip.length) return [FAIL, `${skip.length} skipped test(s): ${short(skip.join(', '), 300)} (each needs a recorded reason; judgment review)${retryNote}`];
+    if (retry.length) return [UNKNOWN, retryNote.slice(2)];
     return [PASS, `${testFiles.length} test files: no .only, .skip or x-prefixed test`];
   },
   C09() {
