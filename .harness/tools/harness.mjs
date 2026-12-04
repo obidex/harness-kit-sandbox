@@ -48,7 +48,7 @@ const root = resolve(opt('--root') || '.');
 const KIT_REPO = process.env.HARNESS_KIT_REPO || 'https://github.com/obidex/harness-kit';
 const LOCK = '.harness/kit.lock.json';
 // project-owned files that live under .harness/: the kit never ships, writes or deletes them
-const OWNED_IN_HARNESS = new Set(['.harness/profile.json', LOCK, '.harness/audit-baseline.json', '.harness/checklist.json']);
+const OWNED_IN_HARNESS = new Set(['.harness/profile.json', LOCK, '.harness/audit-baseline.json', '.harness/checklist.json', '.harness/impossible.json']);
 
 const die = (msg) => { console.error(`harness: ${msg}`); process.exit(1); };
 const say = (msg) => console.log(`harness: ${msg}`);

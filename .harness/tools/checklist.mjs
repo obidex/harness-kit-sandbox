@@ -3,6 +3,9 @@
 //
 //   node .harness/tools/checklist.mjs fire [--root <dir>] [--base <ref>] [--diff <file>] [--json]
 //   node .harness/tools/checklist.mjs check [--root <dir>]          the items are well formed
+//   node .harness/tools/checklist.mjs replay --diffs <dir> [--root <dir>] [--json]
+//                                    each item against every past diff in <dir> (one file per change): the
+//                                    observe log, and the monthly prune's evidence (K091)
 //
 // A lesson or decision that a diff can show becomes an item instead of a sentence every session loads:
 //   { "id": "W261", "paths": ["src/lib/**"], "added": "fetch\\(", "check": "what to look at",
@@ -11,10 +14,12 @@
 // this change touched a file its `paths` match and, when it names `added` (a regular expression), a line the
 // change adds to such a file matches it; `removed` does the same for removed lines. `fire` names the items that
 // fire (usually a handful); review (review.mjs), `precheck --run` and the builder read only those.
+// An item may say `"mode": "observe"` (K091): it is checked and replayed, but no reviewer or builder reads it
+// until a reviewer who did not write it reads its replay and moves it to `enforce` (the default).
 // `--diff` reads a unified diff instead of git (a past pull request's, to replay it); without it the change is
 // the commits since the default branch, the index, the working tree and untracked files, as verify.mjs reads it.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import vm from 'node:vm';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -39,6 +44,7 @@ export function itemsOf(text) {
     if (!Array.isArray(it.paths) || !it.paths.length || it.paths.some((p) => typeof p !== 'string' || !p.trim())) { problems.push(`item ${id} names no paths: a trigger must be readable from the diff`); continue; }
     if (typeof it.check !== 'string' || !it.check.trim()) problems.push(`item ${id} has no check (what to look at)`);
     if (typeof it.why !== 'string' || !it.why.trim()) problems.push(`item ${id} names no why (the incident or decision behind it)`);
+    if (it.mode !== undefined && it.mode !== 'observe' && it.mode !== 'enforce') problems.push(`item ${id}: mode is observe or enforce (left out: enforce)`);
     const re = {};
     for (const k of ['added', 'removed']) {
       if (it[k] === undefined) continue;
@@ -140,10 +146,19 @@ export function fire(items, change) {
 /** One plain line per fired item. */
 export const lineOf = (it) => `- ${it.id}: ${it.check}${it.slow ? ' (its expression ran out of time, so it fires on the path alone: make it simpler)' : ''}${it.second_look ? ` (second look: ${it.second_look})` : ''} (why: ${it.why})`;
 
-/** The checklist items a change fires, as the text a reviewer or builder reads ('' when none fire). */
+/** The checklist items a change fires, as the text a reviewer or builder reads ('' when none fire). An item in
+ *  observe mode is never in it (K091): it reaches no one until it is moved to enforce. */
 export function firedText(items, change) {
-  const f = fire(items, change);
-  return f.length ? `The checklist items this change fires (${f.length} of ${items.length}; each names what to look at and why):\n${f.map(lineOf).join('\n')}` : '';
+  const read = items.filter((it) => it.mode !== 'observe');
+  const f = fire(read, change);
+  return f.length ? `The checklist items this change fires (${f.length} of ${read.length}; each names what to look at and why):\n${f.map(lineOf).join('\n')}` : '';
+}
+
+/** Each item against past changes ({ name: diffText }): { id: { mode, fired: [names] } }, in the list's order. */
+export function replay(items, diffs) {
+  const out = Object.fromEntries(items.map((it) => [it.id, { mode: it.mode || 'enforce', fired: [] }]));
+  for (const [name, text] of Object.entries(diffs)) for (const it of fire(items, parseDiff(text))) out[it.id].fired.push(name);
+  return out;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -153,7 +168,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const fail = (line) => { plainFail('checklist', line); process.exit(1); };
   const git = (args) => { try { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
   const cmd = argv[0];
-  if (cmd !== 'fire' && cmd !== 'check') fail('usage: checklist.mjs fire|check [--root <dir>] [--base <ref>] [--diff <file>] [--json]');
+  if (cmd !== 'fire' && cmd !== 'check' && cmd !== 'replay') fail('usage: checklist.mjs fire|check|replay [--root <dir>] [--base <ref>] [--diff <file>] [--diffs <dir>] [--json]');
   if (!existsSync(join(root, FILE))) {
     if (cmd === 'check') fail(`${FILE} does not exist: write the project's items (id, paths, check, why)`);
     console.log(`checklist: no ${FILE} here: no item fires`);
@@ -162,6 +177,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { items, problems } = itemsOf(readFileSync(join(root, FILE), 'utf8'));
   if (problems.length) fail(problems.join('; '));
   if (cmd === 'check') { console.log(`checklist: ${items.length} item(s), each with a trigger from the diff, a check and a why`); process.exit(0); }
+  if (cmd === 'replay') {
+    const dir = opt('--diffs');
+    if (!dir || !existsSync(resolve(dir))) fail('replay needs --diffs <dir>: one past change\'s unified diff per file');
+    const names = readdirSync(resolve(dir)).filter((f) => !f.startsWith('.') && statSync(join(resolve(dir), f)).isFile()).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    if (!names.length) fail(`${dir} holds no diff: an empty replay proves nothing`);
+    const res = replay(items, Object.fromEntries(names.map((f) => [f.replace(/\.(diff|patch)$/, ''), readFileSync(join(resolve(dir), f), 'utf8')])));
+    if (argv.includes('--json')) { console.log(JSON.stringify({ changes: names.length, items: res })); process.exit(0); }
+    console.log(`checklist: ${items.length} item(s) replayed against ${names.length} past change(s)`);
+    for (const [id, r] of Object.entries(res)) console.log(`- ${id} (${r.mode}): fired on ${r.fired.length}${r.fired.length ? `: ${r.fired.join(' ')}` : ' (never fired: a prune candidate)'}`);
+    process.exit(0);
+  }
   let diff;
   if (opt('--diff')) diff = readFileSync(resolve(opt('--diff')), 'utf8');
   else {
@@ -177,6 +203,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const fired = fire(items, parseDiff(diff));
   if (argv.includes('--json')) { console.log(JSON.stringify(fired.map(({ res, re, ...it }) => it))); process.exit(0); }
-  if (!fired.length) console.log(`checklist: none of ${items.length} item(s) fires for this change`);
+  const read = items.filter((it) => it.mode !== 'observe').length, watched = items.length - read;
+  if (!fired.filter((it) => it.mode !== 'observe').length) console.log(`checklist: none of ${read} item(s) fires for this change${watched ? ` (${watched} more in observe mode, read by no one)` : ''}`);
   else console.log(firedText(items, parseDiff(diff)));
 }

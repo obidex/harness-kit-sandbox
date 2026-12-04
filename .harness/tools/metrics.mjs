@@ -95,12 +95,21 @@ export function reviewRounds(texts) {
   return rounds;
 }
 
+/** One commit's finished checks as a first-pass verdict (K092): red when any failed; none yet (null) when one
+ *  was cancelled or went stale, since a run a newer push replaced judged nothing; else green. */
+export function passVerdict(done) {
+  if (!done.length) return null;
+  if (done.some((r) => FAILED_RUN.has(r.conclusion))) return false;
+  if (done.some((r) => !OK_CONCLUSIONS.has(r.conclusion))) return null;
+  return true;
+}
+
 /** The first-pass verdict of a PR: true (green), false (red) or null (no finished checks found). */
 export async function firstPass(repo, shas) {
   for (const sha of shas.slice(0, 5)) {
     const { items } = await pages(`/repos/${repo}/commits/${sha}/check-runs?filter=latest`, { key: 'check_runs', max: 2 });
-    const done = items.filter((r) => r.status === 'completed');
-    if (done.length) return done.every((r) => OK_CONCLUSIONS.has(r.conclusion));
+    const v = passVerdict(items.filter((r) => r.status === 'completed'));
+    if (v !== null) return v;
   }
   return null;
 }
