@@ -40,6 +40,10 @@
 //   `explained(key, text)`, which shows it under the problem. The core counts presses that reached the
 //   host in the last 24 h (counted before the call, so a failing host counts too) and refuses the
 //   press past EXPLAIN_PER_DAY, so a stuck button cannot spend.
+// - Questions elsewhere (K089): with `questionsAt` (a few words naming where the owner answers instead,
+//   PANEL_QUESTIONS_AT on the command line) the panel asks nothing: `ask` keeps and shows nothing, /status
+//   lists and re-shows no decision, and a press on a decision button already shown records nothing and
+//   says where questions are answered now, with no button left to press.
 
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,7 +59,7 @@ const LABEL = { i: 'Details', a: 'Acknowledge', m: 'Mute 24h', p: 'Pause automat
 const one = (s) => String(s ?? '').replace(/\s*\n\s*/g, ' ').trim();
 
 // --- the core -------------------------------------------------------------------------------------
-export function openCore({ dir, actions = [], chats = [], now = () => Date.now(), run = async () => ({ ok: false, text: 'no runner on this host' }), statusExtra = async () => [], onChange = async () => {}, onAnswer = async () => {} }) {
+export function openCore({ dir, actions = [], chats = [], now = () => Date.now(), run = async () => ({ ok: false, text: 'no runner on this host' }), statusExtra = async () => [], onChange = async () => {}, onAnswer = async () => {}, questionsAt = null }) {
   mkdirSync(dir, { recursive: true });
   const statePath = join(dir, 'state.json');
   const logPath = join(dir, 'log.jsonl');
@@ -121,6 +125,7 @@ export function openCore({ dir, actions = [], chats = [], now = () => Date.now()
     /** A decision for the owner: 2-4 options, one recommended. */
     ask({ id, project = 'kit', question, options, recommended = 0, issue = null }) {
       if (!id || !question || !Array.isArray(options) || options.length < 2 || options.length > 4) throw new Error('ask needs an id, a question and 2-4 options');
+      if (questionsAt) return null; // K089: no question on this panel, not kept either
       if (st.decisions[id]) return null;
       st.decisions[id] = { id, project, question: one(question), options: options.map(one), recommended, issue, asked: now(), answer: null };
       const v = decisionView(st.decisions[id]);
@@ -152,14 +157,14 @@ export function openCore({ dir, actions = [], chats = [], now = () => Date.now()
       const lines = [];
       for (const [topic, name] of Object.entries(TOPIC_NAMES)) {
         const ps = Object.values(st.problems).filter((p) => p.topic === topic && p.state !== 'resolved');
-        const ds = Object.values(st.decisions).filter((d) => d.project === topic && d.answer === null);
+        const ds = questionsAt ? [] : Object.values(st.decisions).filter((d) => d.project === topic && d.answer === null);
         if (!ps.length && !ds.length) continue;
         lines.push(`${name}:`);
         for (const p of ps) lines.push(`  problem: ${p.title}${p.state === 'acknowledged' ? ' (acknowledged)' : muted(p) ? ' (muted)' : ''}${p.paused ? ' (job paused)' : ''}`);
         for (const d of ds) lines.push(`  decision waiting: ${d.question}`);
       }
       const extra = await statusExtra();
-      return ['STATUS', ...(lines.length ? lines : ['nothing open, no decision waiting']), ...extra].join('\n');
+      return ['STATUS', ...(lines.length ? lines : [questionsAt ? 'nothing open' : 'nothing open, no decision waiting']), ...(questionsAt ? [`Questions for you: ${one(questionsAt)}`] : []), ...extra].join('\n');
     },
     /** Make a one-time binding code (the first account to send it becomes the owner). */
     bindCode() { const code = randomBytes(4).toString('hex'); writeFileSync(`${codePath}.tmp`, JSON.stringify({ code, until: now() + HOUR }), { mode: 0o600 }); renameSync(`${codePath}.tmp`, codePath); return code; },
@@ -190,7 +195,7 @@ export function openCore({ dir, actions = [], chats = [], now = () => Date.now()
       if (ev.kind === 'text') {
         if (/^\/status\b/.test(one(ev.text))) { // the status, then each waiting decision again with its buttons, so none is lost in the scroll
           log({ who, channel, what: 'status' });
-          const out = [view('status', await core.statusText()), ...Object.values(st.decisions).filter((d) => d.answer === null).map(decisionView)];
+          const out = [view('status', await core.statusText()), ...(questionsAt ? [] : Object.values(st.decisions).filter((d) => d.answer === null).map(decisionView))];
           save(); return out;
         }
         return refuse('unknown command');
@@ -203,6 +208,7 @@ export function openCore({ dir, actions = [], chats = [], now = () => Date.now()
         const d = about.startsWith('d:') && st.decisions[about.slice(2)];
         const n = Number(op.slice(1));
         if (!d || n >= d.options.length) return refuse('unknown button');
+        if (questionsAt) { log({ who, channel, what: 'answer', target: d.id, result: 'refused: questions are answered elsewhere (K089)' }); save(); return [view(`d:${d.id}`, `Nothing recorded: questions are asked and answered in ${one(questionsAt)} now, not here.`, [], vid)]; }
         if (d.answer !== null) { log({ who, channel, what: 'answer', target: d.id, result: 'already answered' }); save(); return [view(`d:${d.id}`, `Already answered: ${String.fromCharCode(65 + d.answer.option)}. ${d.options[d.answer.option]}`, [], vid)]; }
         try { await onAnswer({ id: d.id, project: d.project, issue: d.issue, option: n, by: `${channel}:${who}`, at: new Date(now()).toISOString(), channel }); }
         catch (e) { log({ who, channel, what: 'answer', target: d.id, result: `failed: ${one(e.message)}` }); save(); return [view(`d:${d.id}`, `Not recorded: ${one(e.message)}. Press again.`, [], vid)]; }
@@ -368,7 +374,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (!dir || !['bind-code', 'status', 'serve'].includes(cmd)) { console.error('usage: panel.mjs bind-code|status|serve --dir <d> [--actions <file>] [--once]'); process.exit(2); }
   const actions = arg('actions') ? JSON.parse(readFileSync(arg('actions'), 'utf8')) : [];
   const chats = (process.env.CONTROL_CHATS || '').split(',').filter(Boolean);
-  const core = openCore({ dir, actions, chats });
+  const core = openCore({ dir, actions, chats, questionsAt: process.env.PANEL_QUESTIONS_AT || null });
   if (cmd === 'bind-code') console.log(core.bindCode());
   if (cmd === 'status') console.log(await core.statusText());
   if (cmd === 'serve') {

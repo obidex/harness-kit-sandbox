@@ -159,6 +159,14 @@ project has decided is not a defect (an interface left in one language until lau
 on example data). The full check and the specialist passes send it first in the rulebook, and the model is
 told not to report it. It is a reviewed change on the default branch like the rest of the file.
 
+## How it looks, and a repository's own notes (K090)
+
+The system text carries what the kit's reviewer evaluation taught (roadmap#244 stage 6): walk the change through a
+second pass and real-sized input, ask whether a changed test still fails without its behaviour, check values against a
+command's limits, report a contradiction inside the diff; and leave out a platform's attribution lines, made-up fixture
+addresses and prose counts. A repository adds its own notes in `REVIEW.md` at its root on the default branch: read like
+the rulebook, never from the pull request, placed first so a cut rulebook keeps them. They narrow what is reported.
+
 ## The pull request is data
 
 The workflow starts from `workflow_run`, so GitHub runs the default branch's copy of it, never a
