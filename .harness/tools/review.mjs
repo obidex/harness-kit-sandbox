@@ -44,7 +44,9 @@
 // is no longer the head, a commit already reviewed, a change to documents only, checks that are red, and
 // (K078) a new head whose own diff is the one already reviewed: a merge of the base, an empty commit or a
 // re-push changes the commit, not the change, so it costs no model call and writes no comment (no wake).
-// Checks still running are waited for briefly, then left to the next finished workflow.
+// Checks still running are waited for briefly, then left to the next finished workflow. A run started while another
+// listed workflow on the same commit is still queued or running ends at once (K093): that workflow starts this again
+// when it finishes, so the job no longer holds the chore runner for the wait.
 // Too large (more than MAX_DIFF characters or MAX_FILES files): it says so; it never reads a cut diff.
 //
 // Models (O06: Haiku never reviews). MODEL by default; RISK_MODEL when a changed path is high-risk:
@@ -110,6 +112,17 @@ export const CACHE = Object.freeze({ type: 'ephemeral' });
 export const DAILY_USD = 2.5, DAILY_CAP = 40;
 export const MAX_DIFF = 150000, MAX_FILES = 300, MAX_RULES = 40000, MAX_PR_TEXT = 4000, MAX_OUT = 16000, MAX_ANSWER = 6000;
 export const WAIT_MS = 90000, POLL_MS = 15000, ASK_MS = 480000;
+// K093: the workflows whose end starts this job, word for word the template's `workflows:` (test-review.mjs holds them equal)
+export const LISTED = Object.freeze(['harness-guard', 'harness-audit', 'harness-scrub', 'ci', 'CI', 'check', 'checks', 'test', 'tests', 'build', 'hands-check']);
+// K093: the list a repository's own copy names (harness-hands and roadmap keep their own), read from its default branch.
+// Only a one-line flow list counts (the form every copy uses); unreadable or in another form: null, and no run ends
+// early (the wait decides), since a guessed list could end a run that nothing would start again
+export const WORKFLOW_FILE = '.github/workflows/harness-review.yml';
+export const listedOf = (text) => {
+  const m = String(text ?? '').match(/^\s*workflows:\s*\[([^\]\n]*)\]\s*(#.*)?$/m);
+  const l = m ? m[1].split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean) : [];
+  return l.length ? l : null;
+};
 export const BOT = 'github-actions[bot]';
 export const KEEP_RUNS = 60;   // more than DAILY_CAP: one pull request's record can never drop a run made today
 // agent configuration and automation are high-risk in every project (C09 tier 3)
@@ -451,6 +464,15 @@ export async function review({ gh, ask, repo, run, env = {}, now = () => Date.no
   let profile = null;
   try { profile = JSON.parse(await file(gh, repo, '.harness/profile.json', base)); } catch { profile = null; }
   const required = (profile?.branches?.required_checks || []).filter((x) => typeof x === 'string');
+
+  // K093: another listed workflow on this commit still queued or running starts this job again when it finishes, so this
+  // run ends now instead of holding the chore runner through the wait below. Unread (an error, a short answer, a list in
+  // another form): the wait decides, as before.
+  const names = listedOf(await file(gh, repo, WORKFLOW_FILE, base));
+  let others = null;
+  try { others = (await gh('GET', `/repos/${repo}/actions/runs?head_sha=${sha}&event=pull_request&per_page=100`))?.workflow_runs; } catch { others = null; }
+  const later = Array.isArray(others) && names ? others.filter((x) => x && x.id !== run.id && x.head_sha === sha && names.includes(x.name) && x.status !== 'completed') : [];
+  if (later.length) return { status: 'skipped', pr: n, why: `${[...new Set(later.map((x) => x.name))].sort().join(', ')} on this commit is still running; it starts this again when it finishes` };
 
   // green checks: wait briefly for stragglers, then leave it to the next finished workflow
   for (let waited = 0; ; waited += POLL_MS) {

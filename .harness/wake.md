@@ -67,7 +67,8 @@ each run is short and fresh: it starts on an event, reads the state, acts, write
   The caps stop a loop; they are set well above a full day of parallel work, so they never throttle it.
 - Every count reads the job's own receipt comments (and a hand-off's, K056), from the whole repository and 30 days back.
   If that listing is cut off, the job fails closed. The job never edits its own comments, so an
-  edited one counts as a run whatever it says now.
+  edited one that carries a wake mark (`<!-- wake-`) counts as a run whatever it says now. Other jobs under the
+  same bot account edit their own comments (the second reviewer); those carry no wake mark and never count (K094).
 - The Actions variable `WAKE_DAILY_CAP` may lower the cap, never raise it.
 
 **Stops that hold until a person lifts them.** These are labels, so they never age out of the count:

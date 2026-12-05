@@ -48,7 +48,7 @@
 // - Caps: every attempt is a receipt comment by github-actions[bot] (or, for a hand-off, K056, by an
 //   account that may write to the repository), posted BEFORE the fire and read
 //   from the whole repository (LEDGER_DAYS back; a cut-off listing fails closed; a job comment edited
-//   later counts as a run whatever it says). DAILY_CAP runs per repository per 24 hours
+//   later with a wake mark counts as a run whatever it says, K094). DAILY_CAP runs per repository per 24 hours
 //   (WAKE_DAILY_CAP may lower it, never raise it), ISSUE_CAP per issue per 24 hours.
 // - Stops that hold until a person lifts them (labels, so they never age out):
 //   `wake-stopped` on an issue that started ISSUE_TOTAL runs in LEDGER_DAYS, or that STUCK_STOP backstop
@@ -78,6 +78,7 @@ export const HANDOFF_RULE = 'K064';                    // in a hand-off receipt:
 export const RUN_TASK_FILE = '.github/wake.json';     // in the receiving repository: { "runTask": "trig_…", "dailyCap": n }: its coordinator-run scheduled task, and its daily cap where lowered
 export const EMPTY_MARK = '<!-- wake-backstop-empty -->';
 export const STUCK_MARK = '<!-- wake-stuck ';          // + JSON + ' -->': the backstop stopped on no progress
+export const WAKE_MARKS = '<!-- wake-';               // K094: every mark this job writes starts so; an edited comment counts only with it
 export const CAPPED_MARK = '<!-- wake-capped -->';
 export const STOPPED = 'wake-stopped';     // on an issue: the job stopped waking for it; only a person removes it
 export const PAUSED = 'wake-paused';       // on the STATE issue: no run starts except by hand (failed starts, a chain)
@@ -130,8 +131,9 @@ export function ledger(comments, { writers = new Set() } = {}) {
     // a failed start names the receipt it released (K064): a released start keeps nothing against the job
     if (b.startsWith(HANDOFF_FAIL_MARK)) { if (byWriter(c, writers)) { const m = b.match(/<!-- released (\{.*?\}) -->/); let rel = null; try { rel = m ? JSON.parse(m[1]).id : null; } catch { /* none */ } out.push({ kind: 'fail', at, via: 'handoff', id: c.id ?? null, released: Number.isInteger(rel) ? rel : null }); } continue; }
     if (!byJob(c)) continue;
-    // the job never edits its comments: an edited one is counted as a run, whatever it says now
-    if (c.updated_at && Math.abs(Date.parse(c.updated_at) - at) > 5000) { out.push({ kind: 'fire', at, issue: null, via: 'edited', sig: '' }); continue; }
+    // the job never edits its comments: an edited one with a wake mark is counted as a run, whatever mark it has now.
+    // K094: other jobs under the same bot account edit their own comments (the second reviewer); those carry no wake mark
+    if (c.updated_at && Math.abs(Date.parse(c.updated_at) - at) > 5000) { if (b.startsWith(WAKE_MARKS)) out.push({ kind: 'fire', at, issue: null, via: 'edited', sig: '' }); continue; }
     if (b.startsWith(FIRE_MARK)) {
       const j = json(b, FIRE_MARK);
       out.push({ kind: 'fire', at, issue: Number.isInteger(j.issue) ? j.issue : null, via: String(j.via || ''), sig: String(j.sig || ''), id: c.id ?? null, seen: Number.isInteger(j.seen) ? j.seen : null });
