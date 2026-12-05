@@ -33,7 +33,9 @@
 # REVIEW_UNTIL are both set, as before K060, so it adds no GitHub-hosted minutes (about 1 a run; up to 3
 # while it waits); there the variables, set to any value, let the job start, and the file's until decides.
 # A pull-request workflow with another name starts nothing here: its checks are seen only when they
-# finish within 90 seconds of a listed one.
+# finish within 90 seconds of a listed one. A run started while another listed workflow on the same commit is still
+# queued or running ends in seconds (K093; `actions: read` lets it see that): the last one to finish does the review,
+# so the chore runner is not held through the wait once per finished workflow.
 name: harness-review
 
 on:
@@ -62,6 +64,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: read
+      actions: read
       checks: read
       statuses: read
       id-token: write

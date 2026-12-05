@@ -41,14 +41,15 @@
 // - One run at a time: the claim label `coordinator-running`. This job sets it on the STATE issue
 //   before firing; the run removes it as its last step. A claim on any open issue counts, so replacing
 //   the STATE issue never makes room for a second run. Its removal is an event: if issues still carry
-//   `wake`, the next run starts. A claim older than CLAIM_TTL_H hours is a run that died, and is cleared.
+//   `wake`, the next run starts. A claim older than CLAIM_TTL_H hours is a run that died, and is cleared;
+//   for a hand-off, so is a label start's claim that no run took within START_WINDOW_MIN (K095).
 // - The STATE issue: opened by this job (github-actions[bot]) with the label `coordinator-state` and
 //   the marker <!-- coordinator-state -->. Its body is the run's state; each run reads it first and
 //   writes it last. It holds no count: nothing about it can reset a cap.
 // - Caps: every attempt is a receipt comment by github-actions[bot] (or, for a hand-off, K056, by an
 //   account that may write to the repository), posted BEFORE the fire and read
 //   from the whole repository (LEDGER_DAYS back; a cut-off listing fails closed; a job comment edited
-//   later counts as a run whatever it says). DAILY_CAP runs per repository per 24 hours
+//   later with a wake mark counts as a run whatever it says, K094). DAILY_CAP runs per repository per 24 hours
 //   (WAKE_DAILY_CAP may lower it, never raise it), ISSUE_CAP per issue per 24 hours.
 // - Stops that hold until a person lifts them (labels, so they never age out):
 //   `wake-stopped` on an issue that started ISSUE_TOTAL runs in LEDGER_DAYS, or that STUCK_STOP backstop
@@ -78,6 +79,7 @@ export const HANDOFF_RULE = 'K064';                    // in a hand-off receipt:
 export const RUN_TASK_FILE = '.github/wake.json';     // in the receiving repository: { "runTask": "trig_…", "dailyCap": n }: its coordinator-run scheduled task, and its daily cap where lowered
 export const EMPTY_MARK = '<!-- wake-backstop-empty -->';
 export const STUCK_MARK = '<!-- wake-stuck ';          // + JSON + ' -->': the backstop stopped on no progress
+export const WAKE_MARKS = '<!-- wake-';               // K094: every mark this job writes starts so; an edited comment counts only with it
 export const CAPPED_MARK = '<!-- wake-capped -->';
 export const STOPPED = 'wake-stopped';     // on an issue: the job stopped waking for it; only a person removes it
 export const PAUSED = 'wake-paused';       // on the STATE issue: no run starts except by hand (failed starts, a chain)
@@ -130,8 +132,9 @@ export function ledger(comments, { writers = new Set() } = {}) {
     // a failed start names the receipt it released (K064): a released start keeps nothing against the job
     if (b.startsWith(HANDOFF_FAIL_MARK)) { if (byWriter(c, writers)) { const m = b.match(/<!-- released (\{.*?\}) -->/); let rel = null; try { rel = m ? JSON.parse(m[1]).id : null; } catch { /* none */ } out.push({ kind: 'fail', at, via: 'handoff', id: c.id ?? null, released: Number.isInteger(rel) ? rel : null }); } continue; }
     if (!byJob(c)) continue;
-    // the job never edits its comments: an edited one is counted as a run, whatever it says now
-    if (c.updated_at && Math.abs(Date.parse(c.updated_at) - at) > 5000) { out.push({ kind: 'fire', at, issue: null, via: 'edited', sig: '' }); continue; }
+    // the job never edits its comments: an edited one with a wake mark is counted as a run, whatever mark it has now.
+    // K094: other jobs under the same bot account edit their own comments (the second reviewer); those carry no wake mark
+    if (c.updated_at && Math.abs(Date.parse(c.updated_at) - at) > 5000) { if (b.startsWith(WAKE_MARKS)) out.push({ kind: 'fire', at, issue: null, via: 'edited', sig: '' }); continue; }
     if (b.startsWith(FIRE_MARK)) {
       const j = json(b, FIRE_MARK);
       out.push({ kind: 'fire', at, issue: Number.isInteger(j.issue) ? j.issue : null, via: String(j.via || ''), sig: String(j.sig || ''), id: c.id ?? null, seen: Number.isInteger(j.seen) ? j.seen : null });
@@ -173,11 +176,15 @@ export const chainLength = (fires) => {
  *  in: { event, label, issue: { number, open, labels, isState } | null, claim, paused, backstopOff,
  *        ledger, queue: [n] (issues stopped for good left out), work: [items], now, cap }
  *  out: { act: fire|empty|stuck|pause|stop-item|capped|none, why, target, via, sig, items, clearClaim, last, n } */
-export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP }) {
+export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false }) {
   const fires = led.filter((e) => e.kind === 'fire');
   const lastFire = fires.at(-1);
   const recent = fires.filter((e) => now - e.at < DAY);
-  const dead = claim && (!lastFire || now - lastFire.at > CLAIM_TTL_H * HOUR);
+  // K095: a label start no run took within its window can never be taken (`started` refuses it), so for a
+  // hand-off its claim is a dead run's at once (`unanswered`, from startUnanswered). The job's own events keep
+  // CLAIM_TTL_H: a trigger that never fires must not turn every wake into a new start that spends the caps
+  // hand-offs share; a hand-off starts its run itself, so it does not repeat that dead start.
+  const dead = claim && (!lastFire || now - lastFire.at > CLAIM_TTL_H * HOUR || (unanswered && event === 'handoff'));
   const busy = claim && !dead;
   const total = (n) => fires.filter((e) => e.issue === n).length;
   const issueCapped = (n) => recent.filter((e) => e.issue === n).length >= ISSUE_CAP;
@@ -266,6 +273,19 @@ export function startOk({ ledger: led = [], stateClaimed = false, used = 0, now 
   return { ok: true, why: `the job signalled this start ${min} minute(s) ago`, issue: last.issue, at: last.at };
 }
 
+/** K095: is the newest start a label start (K057) that no run took, now that its window is over? Then no
+ *  run can ever take it (`started` refuses a receipt older than START_WINDOW_MIN), so the claim it left is
+ *  a dead run's at once. Only a job receipt with its "Run signalled" note counts; a hand-off's start, a
+ *  /fire start and an edited comment never do, so those claims still wait CLAIM_TTL_H. A minute's margin
+ *  covers clock skew between the runner and GitHub. Pure: `comments` and `writers` are read before. */
+export function startUnanswered({ ledger: led = [], comments = [], writers = new Set(), now = Date.now() }) {
+  const last = led.filter((e) => e.kind === 'fire').at(-1);
+  if (!last || last.via === 'handoff' || last.via === 'edited') return false;
+  if (now - last.at <= (START_WINDOW_MIN + 1) * 60000) return false;
+  if (!comments.some((c) => byJob(c) && String(c.body || '').startsWith(START_MARK) && Date.parse(c.created_at) >= last.at)) return false;
+  return usedSince(comments, last.at, writers).length === 0;
+}
+
 /** May this comment's author write to the repository? An installed App (a Bot), the owner, or a member or
  *  collaborator whose real permission is write, maintain or admin (`writers`, K065). A stranger's comment on
  *  a public repository is not a record, nor is one by a member or collaborator who may only read or triage. */
@@ -338,6 +358,12 @@ async function ledgerOf(repo, comments) { return ledger(comments, { writers: awa
 /** The job's receipts in the whole repository, LEDGER_DAYS back, so no edit to the STATE issue changes
  *  a count. If the listing is cut off, the decision fails closed: no run starts on an unread count. */
 async function receipts(repo, now = Date.now()) { return ledgerOf(repo, await recentComments(repo, now)); }
+/** The receipts and whether the newest start went unanswered (K095), from one listing. */
+async function receiptsWithStart(repo, now = Date.now()) {
+  const comments = await recentComments(repo, now), writers = await writersOf(repo, comments);
+  const led = ledger(comments, { writers });
+  return { led, unanswered: startUnanswered({ ledger: led, comments, writers, now }) };
+}
 async function recentComments(repo, now = Date.now()) {
   const since = new Date(now - LEDGER_DAYS * DAY).toISOString();
   const max = 200, { items, cut } = await ghPages(gh, `/repos/${repo}/issues/comments?since=${since}&sort=created&direction=asc`, { max });
@@ -362,7 +388,7 @@ export const MOVABLE = (w) => w.kind !== 'draft';
 /** Everything one decision reads. The claim is the label on any open issue, not only on STATE. */
 async function read(repo, { issue, event }) {
   const st = await stateIssue(repo, { open: true });
-  const led = await receipts(repo);
+  const { led, unanswered } = await receiptsWithStart(repo);
   const queue = (await pages(`/repos/${repo}/issues?state=open&labels=${WAKE}&sort=created&direction=asc`))
     .filter((i) => i.number !== st.number && !names(i).includes(STOPPED)).map((i) => i.number);
   const labelled = async (l) => (await pages(`/repos/${repo}/issues?state=open&labels=${l}`)).map((i) => i.number);
@@ -378,7 +404,7 @@ async function read(repo, { issue, event }) {
     try { work = (await (await import('./stale.mjs')).scan(repo)).filter((w) => MOVABLE(w) && !stopped.has(w.number) && w.number !== st.number); }
     catch (e) { console.log(`wake: the stale scan failed (${e.message.slice(0, 120)}); counted as no stale work`); }
   }
-  return { st, led, queue, it, work, claimed, claim: claimed.length > 0, pausedOn, restingOn, paused: pausedOn.length > 0, backstopOff: restingOn.length > 0 };
+  return { st, led, unanswered, queue, it, work, claimed, claim: claimed.length > 0, pausedOn, restingOn, paused: pausedOn.length > 0, backstopOff: restingOn.length > 0 };
 }
 
 async function fire(url, token, text) {
@@ -405,7 +431,7 @@ async function runFire(repo, { event, issue, label }) {
   if (!byLabel && !fireUrlOk(url)) throw new Error('WAKE_ROUTINE_URL is not a scheduled task\'s /fire URL (.harness/wake.md "Setup")');
   if (!byLabel && !token) throw new Error('the WAKE_ROUTINE_TOKEN secret is missing (.harness/wake.md "Setup")');
   const s = await read(repo, { issue, event });
-  const d = decide({ event, label, issue: s.it, claim: s.claim, paused: s.paused, backstopOff: s.backstopOff, ledger: s.led, queue: s.queue, work: s.work, now: Date.now(), cap: capFrom(process.env.WAKE_DAILY_CAP) });
+  const d = decide({ event, label, issue: s.it, claim: s.claim, paused: s.paused, backstopOff: s.backstopOff, ledger: s.led, queue: s.queue, work: s.work, now: Date.now(), cap: capFrom(process.env.WAKE_DAILY_CAP), unanswered: s.unanswered });
   console.log(`wake: ${d.act}: ${d.why}`);
   const addLabel = (n, l) => gh('POST', `/repos/${repo}/issues/${n}/labels`, { labels: [l] });
   if (d.act === 'empty') {
@@ -593,7 +619,7 @@ async function runHandoff(repo, { issue, from, failed, dry, task: given }) {
   const done = (say, why) => console.log(`HANDOFF: ${say} ${String(why).replace(/\s+/g, ' ').slice(0, 300)}`);
   const st = await handoffState(repo);
   if (!st) return done('NOTHING', `${repo} has no open coordinator state issue (label ${STATE}): nothing to read a claim or a cap from`);
-  const led = await receipts(repo);
+  const { led, unanswered } = await receiptsWithStart(repo);
   let it = null;
   if (issue) {
     const i = await gh('GET', `/repos/${repo}/issues/${issue}`);
@@ -621,7 +647,7 @@ async function runHandoff(repo, { issue, from, failed, dry, task: given }) {
   // Actions variable no session can read, so a repository that lowers it writes the same number here)
   let file = '';
   try { file = Buffer.from((await gh('GET', `/repos/${repo}/contents/${RUN_TASK_FILE}`)).content || '', 'base64').toString('utf8'); } catch { /* no file */ }
-  const d = decide({ event: 'handoff', issue: it, claim: claimed.length > 0, paused, ledger: led, queue, now: Date.now(), cap: Math.min(capOf(file), capFrom(process.env.WAKE_DAILY_CAP)) });
+  const d = decide({ event: 'handoff', issue: it, claim: claimed.length > 0, paused, ledger: led, queue, now: Date.now(), cap: Math.min(capOf(file), capFrom(process.env.WAKE_DAILY_CAP)), unanswered });
   let task = null;
   if (d.act === 'fire') {
     task = runTaskOf(file);
@@ -706,10 +732,10 @@ async function main() {
   if (cmd === 'status') {
     const st = await stateIssue(repo, { open: false });
     if (!st) { console.log(JSON.stringify({ state: null })); return; }
-    const led = await receipts(repo);
+    const { led, unanswered } = await receiptsWithStart(repo);
     const now = Date.now(), lastFire = led.filter((e) => e.kind === 'fire').at(-1);
     const claimed = (await pages(`/repos/${repo}/issues?state=open&labels=${CLAIM}`)).map((i) => i.number);
-    console.log(JSON.stringify({ state: st.number, claim: claimed, fires24h: led.filter((e) => e.kind === 'fire' && now - e.at < DAY).length,
+    console.log(JSON.stringify({ state: st.number, claim: claimed, startUnanswered: unanswered, fires24h: led.filter((e) => e.kind === 'fire' && now - e.at < DAY).length,
       cap: capFrom(process.env.WAKE_DAILY_CAP), failStreak: failStreak(led),
       paused: (await pages(`/repos/${repo}/issues?state=open&labels=${PAUSED}`)).length > 0,
       backstopOff: (await pages(`/repos/${repo}/issues?state=open&labels=${BACKSTOP_OFF}`)).length > 0,
