@@ -220,7 +220,9 @@ requests (`pulls`): the figure is then a floor, and the reviews workspace's own 
 Claude Console is the authority.
 
 Runner minutes: one short job per finished pull-request workflow the file lists, on the project's
-`RUNNER` lane (`hands.md`); it may wait up to 90 seconds for other checks.
+`RUNNER` lane (`hands.md`); it may wait up to 90 seconds for other checks. A job started while another listed
+workflow on the same commit is still queued or running ends in seconds (K093): only the last one to finish waits
+and reviews, so the lane is not held once per finished workflow.
 
 ## When the checks are "green"
 

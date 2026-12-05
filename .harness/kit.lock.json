@@ -1,10 +1,10 @@
 {
-  "version": "0.81.0",
-  "commit": "c22c927c1a0a6cecfdf839c8e5aba5c3e535eeaf",
+  "version": "0.83.0",
+  "commit": "6201a8d4b9a8929a1e6cc9d3d42321817c8a9313",
   "source": "https://github.com/obidex/harness-kit",
   "previous": {
-    "version": "0.79.0",
-    "commit": "223b1896900a2f221f320c893a4a79df1f0b2741"
+    "version": "0.81.0",
+    "commit": "c22c927c1a0a6cecfdf839c8e5aba5c3e535eeaf"
   },
   "files": {
     ".claude/skills/correct/SKILL.md": "348beacd40cb85f1d8d32e5c243afe3ff8763651176e2b1a4219f916c3396070",
@@ -13,7 +13,7 @@
     ".github/workflows/harness-guard.yml": "f8aee4ef14582bd7d36dfd893caf08773ad2ca86e06eb80e0a48f4c14b2bfab0",
     ".github/workflows/harness-inbox.yml": "9e82c5debcf5bf9e244561efc0f512ea880060dab27c4d2a12cdb514f95adc0a",
     ".github/workflows/harness-rerun.yml": "ec474302aaf44a260f1f8e8ee4b4d5c7aec4d51b236ef2cf5f76c13dec2d1f10",
-    ".github/workflows/harness-review.yml": "23c501cf1a1adb9f8eb67a01d6f226e819ce67357a5d13f88cd051a459ff9173",
+    ".github/workflows/harness-review.yml": "442ccf8cf3cb35f0a548deb421183ce9fd4c80a2159e2744078c2f2346b6901c",
     ".github/workflows/harness-scrub.yml": "db35c9968949410d760f2924d4ceecaf444cf270721ea84bf2c7b5fee9bffd37",
     ".github/workflows/harness-stale.yml": "f4e855beb6fff5d7ead6f16479502b117c6c1b918be436de8c9231ff0dc4322f",
     ".github/workflows/harness-sweep.yml": "8211c8e97c1d61a3f6c838a6e62faed4d745fe5e6e29cd90d4c020e966a85f19",
@@ -44,7 +44,7 @@
     ".harness/profile.schema.json": "c1c84d17880ac5103641a06598dcdcfe5d592978f0a315086c2ae6186f79bcbd",
     ".harness/project-specific.md": "0a1c4585385dbb7d302ba878870a53e2e0c91e810756c490ee13819757886a67",
     ".harness/README.md": "a4f54a667c2747fe06f2f5f3e2d48c5a0aa62c872c1ddb737fe2c89925996de1",
-    ".harness/review.md": "537b1d8578438b9809bd9fa3c57d0d2274c7d2331fae00193570695ca4964750",
+    ".harness/review.md": "4ea0ad2d0ea81d04a562adb72eca95f65d3d80cef232a071f8da1e1a25d72074",
     ".harness/settings.schema.json": "c8f1beeb6f41dea96b8e8f2dc853eb0fd42fe134d7473d1df9c99ad49f0056b0",
     ".harness/standing-approvals.md": "be7d28aeb7b05ba7329d7784b252216364de5758a9a92497601062b9a624e8eb",
     ".harness/tools/actions.mjs": "20ba249e3404292e6affd25541765b738e429d3cdd2b76a7f4e906d71fddc1fc",
@@ -72,7 +72,7 @@
     ".harness/tools/papercut.mjs": "65cfe5a95016ef9a32678587645d2500aa4ad7ab3bb0d575cb27b86fa533d636",
     ".harness/tools/precheck.mjs": "ae222c553ca15058d65cfe9adcfbbc95a4c424571e08885a156e26372831b4ca",
     ".harness/tools/rerun.mjs": "02bb3cb76937139ad1aa81365b7323f6f21b7c4818dc924590321c44af1b179e",
-    ".harness/tools/review.mjs": "55b44b7c4d13a7d2ae43c0f95b2f820f629953a6ddf2a5ac94cf6be89191838e",
+    ".harness/tools/review.mjs": "e595a10c475f50b81a9cf662fbe8545e0b0f6815a28b01c8d8718cee3d42a9dc",
     ".harness/tools/rounds.mjs": "4188dc6eeb86a307560703e2e35aba21a12e4d869062b39e2af2a44809d8475d",
     ".harness/tools/scope.mjs": "35f37eb7cdbbeb8ce018e77b37a5c94c305911b63220f030c36ab02a4a640706",
     ".harness/tools/scrub.mjs": "f6b970dc78c225b1ab774ed56c9953d80bb38b0a0bdf2d0e317f06a4942f7b37",
@@ -84,9 +84,9 @@
     ".harness/tools/trial.mjs": "24720fcb553c4adb5751b393a7133f92709424f666b5a6677b1c8d957a13566f",
     ".harness/tools/usage.mjs": "5c23e92522cdf2d37392b209429d5deb16ad2fbc0bb4cb86c9c061a4d56f2034",
     ".harness/tools/verify.mjs": "4dc92e26440e22eddb3515b30b9c9af6f6ec697b2a5bbb47cd1222e97e5164e3",
-    ".harness/tools/wake.mjs": "6fd2dfbe373c36278808d38b8e4df60eb93c0ed0a67eef54b59c93c5271459fd",
+    ".harness/tools/wake.mjs": "77f1f85c837cdcc8e33fb51e7b1cd61c309032e742eb645bc47f2eee0cba38b3",
     ".harness/usage.md": "8ae26090284beef28fbd98ec2b0f070dde7c084ad16dcbdf8c872a7a6e200f1e",
-    ".harness/VERSION": "ead8d011de505bc0f10b30152b855a494604c925b1ba633d300ab0c792a55b51",
-    ".harness/wake.md": "15fa8640e8c5df3243a45de14ba9c1649005ff2cd3fa3c5216edf7883a983fd5"
+    ".harness/VERSION": "4219b5b11f289b404ab60cd52b9b7f44f124290f724db4340a068b96de43362f",
+    ".harness/wake.md": "675117fee3a9d90c0808d885cbb7362116116e58bb53f5a77bdccda7b38a12cc"
   }
 }

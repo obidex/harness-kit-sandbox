@@ -67,7 +67,8 @@ each run is short and fresh: it starts on an event, reads the state, acts, write
   The caps stop a loop; they are set well above a full day of parallel work, so they never throttle it.
 - Every count reads the job's own receipt comments (and a hand-off's, K056), from the whole repository and 30 days back.
   If that listing is cut off, the job fails closed. The job never edits its own comments, so an
-  edited one counts as a run whatever it says now.
+  edited one that carries a wake mark (`<!-- wake-`) counts as a run whatever it says now. Other jobs under the
+  same bot account edit their own comments (the second reviewer); those carry no wake mark and never count (K094).
 - The Actions variable `WAKE_DAILY_CAP` may lower the cap, never raise it.
 
 **Stops that hold until a person lifts them.** These are labels, so they never age out of the count:
@@ -235,9 +236,15 @@ What differs from `/fire`:
 
 - **No session link.** The job cannot see the run start. The proof that it started is the run's first
   comment on the STATE issue, so the run's contract makes that comment its first write.
-- **A start that never comes** leaves the claim in place. After 6 hours it counts as a run that died:
-  the next decision clears it and starts again, and a run that keeps dying pauses wakes, as before.
-  Only a label GitHub refused or did not confirm is a failed start the job itself sees.
+- **A start that never comes** leaves the claim in place. A hand-off reads it as a run that died once
+  its start window is over (K095): with no "Run started" comment 16 minutes after the receipt, no run
+  can take that start any more (`started` refuses it), so the hand-off clears the claim and starts its
+  own run. The job's own events (a wake, the backstop) still wait 6 hours for it, so a trigger that never
+  fires does not turn every wake into another dead start that spends the caps hand-offs share. It is not
+  a failed start, so the failed-start pause never comes from it; the backstop's rule for a run that keeps
+  dying still holds (three backstop days for the same dead claim pause wakes). Check the trigger when
+  receipts pile up with no "Run started" after them. Only a label GitHub refused or did not confirm is a
+  failed start the job itself sees.
 - **A hand-off** (K056) sets the same claim, so it fires the label trigger too. The hand-off still
   starts its run with `fire_trigger`; `wake.mjs started` refuses a start whose newest receipt is a
   hand-off's, so the run the label began ends at once and one hand-off is one working run. A hand-off
