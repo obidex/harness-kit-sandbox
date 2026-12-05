@@ -12,7 +12,9 @@
 //   node .harness/tools/review.mjs switch [--until 2026-11-30T23:59+03:00] [--file path]
 //                                            says whether the reviewer is on, until when, and where its
 //                                            end time lives (the settings file or the Actions variable);
-//                                            with --until it checks a value instead. It sets nothing (JSON)
+//                                            with --until it checks a value instead, and whether
+//                                            pull_requests switches the pull-request reviewer alone off
+//                                            (K098). It sets nothing (JSON)
 //
 // The switch (K055). The reviewer is OFF unless its end time is a date and time with its offset that
 // has not passed. Installing the workflow and its identifiers switches nothing on; the end time
@@ -172,12 +174,19 @@ export function switchOf(env, now = Date.now()) {
   return now < t ? { on: true, until } : { on: false, until, why: `the reviewer is switched off (its time ended ${until})` };
 }
 
+/** The pull-request reviewer alone is off (K098): `pull_requests: "off"` in the settings file. The end time still
+ *  governs the full check of existing code (sweep.mjs), which never reads this. Turning a review off needs no
+ *  owner's command; only switching one on does (K055). */
+export const prReviewOff = (env) => String(env?.REVIEW_PULL_REQUESTS ?? '').trim().toLowerCase() === 'off';
+export const PR_OFF_WHY = 'the pull-request reviewer is switched off (pull_requests is "off" in .github/harness-review.json); the full check of existing code keeps its own end time';
+
 // --- the settings file (K060) -----------------------------------------------------------------------
 export const SETTINGS = '.github/harness-review.json';
 /** The file's keys and the Actions variable each one stands in for. `command` and `note` are text only. */
 export const SETTING_VARS = Object.freeze({ until: 'REVIEW_UNTIL', federation_rule: 'REVIEW_FEDERATION_RULE', organization: 'REVIEW_ORGANIZATION',
   service_account: 'REVIEW_SERVICE_ACCOUNT', workspace: 'REVIEW_WORKSPACE', sweep_rule: 'REVIEW_SWEEP_RULE',
-  daily_usd: 'REVIEW_DAILY_USD', daily_cap: 'REVIEW_DAILY_CAP', sweep_usd: 'REVIEW_SWEEP_USD', provider: 'REVIEW_PROVIDER' });
+  daily_usd: 'REVIEW_DAILY_USD', daily_cap: 'REVIEW_DAILY_CAP', sweep_usd: 'REVIEW_SWEEP_USD', provider: 'REVIEW_PROVIDER',
+  pull_requests: 'REVIEW_PULL_REQUESTS' });
 const CAP_KEYS = new Set(['daily_usd', 'daily_cap', 'sweep_usd']);
 // `scope` (K080): what the project has decided is not a defect, sent with the rulebook to the code checks (sweep.mjs)
 const TEXT_KEYS = new Set(['command', 'note', 'scope']);
@@ -203,6 +212,7 @@ export function settingsOf(text, env = {}) {
     if (!(k in SETTING_VARS) && !TEXT_KEYS.has(k)) return off(`names an unknown setting "${String(k).slice(0, 40)}"`);
     if (CAP_KEYS.has(k) ? !(typeof v === 'number' || typeof v === 'string') : typeof v !== 'string') return off(`gives "${k}" a value of the wrong kind`);
   }
+  if ('pull_requests' in f && !['on', 'off'].includes(String(f.pull_requests).trim().toLowerCase())) return off('gives "pull_requests" a value other than "on" or "off"');
   if ('provider' in f && !Object.hasOwn(PROVIDERS, String(f.provider).trim().toLowerCase())) return off(`names an unknown provider "${String(f.provider).slice(0, 40)}"`);
   if ('until' in f && !String(f.command || '').trim()) return off('gives an end time without a command line naming the owner\'s command (K055)');
   for (const [k, v] of Object.entries(SETTING_VARS)) {
@@ -434,6 +444,7 @@ export async function review({ gh, ask, repo, run, env = {}, now = () => Date.no
   if (!REPO.test(String(repo || ''))) throw new Error('repo must be owner/name');
   const sw = switchOf(env, now());
   if (!sw.on) return { status: 'skipped', why: sw.why };
+  if (prReviewOff(env)) return { status: 'skipped', why: PR_OFF_WHY };
   const provider = providerOf(env);
   if (!provider) return { status: 'skipped', why: `the reviewer is switched off (REVIEW_PROVIDER names no provider this kit knows: ${Object.keys(PROVIDERS).join(' or ')})` };
   const sha = String(run?.head_sha || '');
@@ -804,7 +815,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         let text = null;
         try { text = readFileSync(path, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
         const s = settingsOf(text, process.env);
-        console.log(JSON.stringify({ file: text === null ? null : path, source: s.from.until, value: s.env.REVIEW_UNTIL || '', ...(s.problem ? { problem: s.problem } : {}), ...switchOf(s.env) }));
+        console.log(JSON.stringify({ file: text === null ? null : path, source: s.from.until, value: s.env.REVIEW_UNTIL || '', ...(s.problem ? { problem: s.problem } : {}), ...switchOf(s.env), pull_requests: prReviewOff(s.env) ? 'off' : 'on' }));
       }
     } else { console.error('usage: review.mjs run | spent --repo owner/name [--since day] | noise --repo owner/name [--since day] | switch [--until when] [--file path] (see the header)'); process.exit(2); }
   } catch (e) { console.error(`review: ${e.message}`); process.exit(1); }

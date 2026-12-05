@@ -103,6 +103,27 @@ other case (the setting absent or `true`) fails the run naming that setting. `st
 finished and were not cancelled, so runs created and cancelled behind a stuck one still raise
 "Scheduled run missed".
 
+## A project's auto-merge PRs, kept the same way (K098)
+
+A project opts in with `"keep": { "auto_merge": true }` in its `.github/harness-settings.json` (a reviewed
+change; apply writes nothing for it). `hands-keep` then also looks at its open pull requests with auto-merge
+on, oldest first, and brings **one** up to date at a time: while one is up to date with its required checks
+running, or green with nothing else holding it (auto-merge is about to merge it), the others wait, since each
+merge sends the rest behind again and every update reruns the checks. Then the oldest behind one is updated
+through the App (`update-branch`, pinned to the head it saw), and the App's push starts its checks. Left
+alone, and never holding the queue: a draft, a fork's PR, a Dependabot PR (its own bot rebases it, and an
+update spoils that), a kit update PR (kept as above), a conflicted one and one whose required checks failed
+(the base branch's required contexts; every check when none is required). The strict up-to-date rule stays.
+`HANDS_PAUSED` leaves a repository's PRs alone too.
+
+While any repository opts in, `hands-keep` stays on and runs hourly (only `hands-update` turns it on, so the
+session that lands a repository's opt-in turns it on once: `PUT .../actions/workflows/hands-keep.yml/enable` on the
+control repository, then a dispatch; a project opts in only once it pins this kit or later, since an older tool
+refuses the key); a dispatch with the input `repo`
+(owner/name) keeps that repository at once, which a project's merge keeper or a session sends after a merge
+so the next PR moves within minutes. A run for one repository never turns the workflow off. A routine
+auto-merge update is a line in the job's log, not a report of its own; a refused one fails the run.
+
 ## GitHub-hosted minutes (O13)
 
 GitHub bills a private repository's hosted-runner jobs, each rounded up to a whole minute. Public
@@ -128,7 +149,7 @@ repositories and K repositories that pin the kit:
 |---|---|---|---|---|
 | `hands-settings` | control repo | daily drift check (which also ticks the alerts and records on the Ops board any scheduled workflow here more than 36 h overdue); dispatch after a settings merge | 1, plus 2 when something drifts | ~30, plus ~3 per settings change |
 | `hands-update` | control repo | weekly; dispatch | 2 + K | ~4.3 × (2 + K) |
-| `hands-keep` | control repo | hourly, only while a kit update PR is open; dispatch | 1, plus 1 when it updates, fails or turns off | ~2-4 per kit update; at most ~75 for a PR left open 3 days |
+| `hands-keep` | control repo | hourly, only while a kit update PR is open or a repository keeps its auto-merge PRs (K098); dispatch, for one repository or all | 1, plus 1 when it updates a kit PR, asks, fails or turns off | ~2-4 per kit update; at most ~75 for a PR left open 3 days; ~720 while a repository opts in, plus ~1 per dispatch |
 | `hands-report` | control repo | called by the three above | (counted above) | 0 extra |
 | `hands-alerts` | control repo | dispatch; hourly 08:00-22:00 Damascus only with `ALERTS_TICK=on` | 1 | ~1 per dispatch; ~450 with the tick on |
 | `hands-answer` | control repo | dispatch by the panel host, one per owner answer | 1 | ~1 per answer, plus the card's own scrub runs for the answer and wake comments |

@@ -17,12 +17,14 @@
 // each `--repeat` times (default 1): a check that passes and fails across repeats is FLAKY, never green.
 // It ends `Verified: <sha> <ids> OK` (with `+dirty` when the tree is not committed), or exits 1.
 // `--repeat 20 --all` is the steadiness proof a project's verify needs once (stage 2: 20 runs, no flake).
+// Each pass prints its line as it ends (`verify: <id> pass <k> of <N> PASS|FAIL in <s> s`), written at once, so
+// a run its job's time cap cancels still shows the passes that finished (K096).
 //
 // The feature map is the user's side of the same thing, and the reviewer's rubric: a Markdown table whose rows
 // are `| <path a user takes> | <what they see> | <check id> |`. `map` fails on a row naming no check, a check
 // id the profile does not have, or a check no row names.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -149,18 +151,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (cmd === 'select') { for (const c of chosen) console.log(`${c.id}\t${c.run}${c.shows ? `\t${c.shows}` : ''}`); if (!chosen.length) console.log('verify: no check matches what this change touched'); process.exit(0); }
   const repeat = Number(opt('--repeat') ?? 1);
   if (!Number.isInteger(repeat) || repeat < 1 || repeat > 100) fail('--repeat must be a whole number from 1 to 100');
+  // written straight to the descriptor, whatever stdout is (a pipe or file, on any system), so a line printed is
+  // out before the next pass starts, and a run killed mid-way (a job's time cap) keeps it
+  const say = (line) => writeSync(1, `${line}\n`);
   let bad = 0;
   for (const c of chosen) {
     const results = [];
     const t = Date.now();
     for (let i = 0; i < repeat; i++) {
+      const tp = Date.now();
       const r = spawnSync('bash', ['-c', c.run], { cwd: root, encoding: 'utf8', stdio: repeat > 1 ? ['ignore', 'pipe', 'pipe'] : 'inherit', maxBuffer: 1 << 26 });
       results.push(r.status === 0);
+      say(`verify: ${c.id} pass ${i + 1} of ${repeat} ${r.status === 0 ? 'PASS' : 'FAIL'} in ${((Date.now() - tp) / 1000).toFixed(0)} s`);
       // in a repeat, the first failing run's output is shown, so a FLAKY or FAIL verdict says what failed
-      if (repeat > 1 && r.status !== 0 && results.filter((x) => !x).length === 1) console.log(`verify: ${c.id} run ${i + 1} failed:\n${`${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-20).join('\n')}`);
+      if (repeat > 1 && r.status !== 0 && results.filter((x) => !x).length === 1) say(`verify: ${c.id} run ${i + 1} failed:\n${`${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-20).join('\n')}`);
     }
     const v = verdictOf(results);
-    console.log(`verify: ${c.id} ${v}${repeat > 1 ? ` (${results.filter(Boolean).length} of ${repeat} passed)` : ''} in ${((Date.now() - t) / 1000).toFixed(0)} s${c.shows ? ` — ${c.shows}` : ''}`);
+    say(`verify: ${c.id} ${v}${repeat > 1 ? ` (${results.filter(Boolean).length} of ${repeat} passed)` : ''} in ${((Date.now() - t) / 1000).toFixed(0)} s${c.shows ? ` — ${c.shows}` : ''}`);
     if (v !== 'PASS') bad++;
   }
   if (bad) fail(`${bad} verify check(s) did not pass: the change is not verified (a FLAKY check needs its root cause, or deletion with the reason written)`);
