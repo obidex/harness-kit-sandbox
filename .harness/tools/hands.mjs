@@ -19,7 +19,10 @@
 //   node .harness/tools/hands.mjs keep [--only owner/name]  bring every open kit update PR that is behind its base up
 //                                                           to date (K012); one whose required checks pass but that
 //                                                           auto-merge does not merge asks its project's coordinator
-//                                                           to merge it, once (K075); JSON {watched, updated, asked}
+//                                                           to merge it, once (K075); in a repository whose settings
+//                                                           file says keep.auto_merge, also its oldest behind
+//                                                           auto-merge PR, one at a time (K098);
+//                                                           JSON {watched, updated, asked, kept, opted}
 //
 // Only the control repository's reviewed workflows on its main branch run discover, plan and apply,
 // with a token minted from the App for that job alone (GH_TOKEN). A project changes its settings by
@@ -132,6 +135,7 @@ export function validate(settings, root) {
   // trailer (O09, A06, K069). Refused here, on the pull request, not by apply: a file already live stays as it is.
   const repo = settings.repository || {};
   if (repo.allow_auto_merge && repo.allow_squash_merge !== false && repo.squash_merge_commit_message !== 'BLANK') errors.push('allow_auto_merge with a squash default body other than "BLANK": an auto-merged squash could carry a trailer (O09); set squash_merge_commit_message to "BLANK"');
+  if (settings.keep?.auto_merge && repo.allow_auto_merge === false) errors.push('keep.auto_merge with allow_auto_merge false: no PR here could have auto-merge on, so there is nothing to keep');
   if (repo.squash_merge_commit_message === 'BLANK' && repo.squash_merge_commit_title !== 'PR_TITLE') errors.push('squash_merge_commit_message "BLANK" needs squash_merge_commit_title "PR_TITLE" in the same file: GitHub takes COMMIT_OR_PR_TITLE only with COMMIT_MESSAGES and refuses the write (422), so nothing in it would land');
   // a required check that no pull_request job produces would block every merge
   const dir = join(root, '.github/workflows');
@@ -304,8 +308,8 @@ async function askMerge(repo, pr) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** One repository: every open kit update PR of the App's, each behind one updated. */
-async function keepRepo(repo, opts, log) {
-  let seen = 0, updated = 0, asked = 0;
+async function keepRepo(repo, opts, log, auto = false) {
+  let seen = 0, updated = 0, asked = 0, kept = 0;
   const { items: open } = await ghPages(must, `/repos/${repo}/pulls?state=open`, { max: 20 });
   for (const listed of open) {
     if (!watched(keepAction({ ...listed, mergeable_state: 'unknown' }, opts))) continue;
@@ -326,7 +330,101 @@ async function keepRepo(repo, opts, log) {
     updated++;
     log(`hands: ${repo}: applied update-branch to #${pr.number} (${pr.head.ref}): it was behind ${pr.base.ref}; its checks run again and auto-merge goes on`);
   }
-  return { seen, updated, asked };
+  // after the kit PRs, so a refused auto-merge update never holds a kit update back
+  if (auto) { const a = await keepAutoRepo(repo, open, opts, log); seen += a.seen; kept += a.updated; }
+  return { seen, updated, asked, kept };
+}
+
+// --- keeping auto-merge PRs current (K098) ----------------------------------------------------------
+// A repository whose settings file says `keep: { auto_merge: true }` has its other auto-merge PRs kept too.
+// Under the strict rule every merge sends the rest "behind", and each update reruns the checks, so they go
+// one at a time: while one PR is up to date with its checks running (or about to merge), the others wait; then
+// the oldest behind one whose required checks did not fail is updated. A conflicted or red PR is its owner's
+// to fix; a Dependabot PR is never updated (its own bot rebases it, and an update spoils that).
+/** Is this open PR one keep may bring up to date in an opted-in repository? */
+export function autoCandidate(pr) {
+  if (!pr?.auto_merge || pr.draft) return false;
+  if (!pr.head?.repo || pr.head.repo.full_name !== pr.base?.repo?.full_name) return false;
+  if (KIT_BRANCH.test(pr.head?.ref || '')) return false;
+  if (/^dependabot\//.test(pr.head?.ref || '') || /^dependabot(-preview)?\[bot\]$/.test(pr.user?.login || '')) return false;
+  return true;
+}
+/** Whether the settings file's text opts the repository in (an unreadable file opts nothing in). */
+export const keepsAutoMerge = (text) => { try { return JSON.parse(text)?.keep?.auto_merge === true; } catch { return false; } };
+const GOOD = new Set(['success', 'neutral', 'skipped']);
+/** The state of a commit's required checks: 'green', 'pending' or 'red'. `required` lists the contexts the base
+ *  branch's rules require; with none listed every check counts. A required check not yet reported is pending. */
+export function checksState(runs = [], statuses = [], required = []) {
+  const latest = new Map();
+  for (const r of runs) { const was = latest.get(r.name); if (!was || Number(r.id) > Number(was.id)) latest.set(r.name, r); }
+  const st = new Map();
+  for (const x of statuses) if (!st.has(x.context)) st.set(x.context, x); // the API lists the newest first
+  const one = (name) => {
+    const r = latest.get(name);
+    if (r) return r.status !== 'completed' ? 'pending' : GOOD.has(r.conclusion) ? 'green' : 'red';
+    const s = st.get(name);
+    if (s) return s.state === 'success' ? 'green' : s.state === 'pending' ? 'pending' : 'red';
+    return 'pending';
+  };
+  const names = required.length ? required : [...new Set([...latest.keys(), ...st.keys()])];
+  const all = names.map(one);
+  return all.includes('red') ? 'red' : all.includes('pending') ? 'pending' : 'green';
+}
+/**
+ * What to do in one opted-in repository, from its candidates oldest first, each `{ pr, behind, checks }`
+ * (`behind`: commits its base has that it lacks; `checks`: checksState of its head). Returns
+ * `{ action: 'wait', pr }` while one is up to date and its checks run, or passed with nothing else holding it
+ * (auto-merge is about to merge it), `{ action: 'update', pr }` for the oldest behind one that is not conflicted or red, or
+ * `{ action: 'none' }`.
+ */
+export function autoPick(list) {
+  const live = list.filter((x) => x.pr.mergeable_state !== 'dirty' && x.checks !== 'red');
+  // up to date and moving: its checks run, or they passed and nothing else holds it, so auto-merge merges it now
+  const busy = live.find((x) => x.behind === 0 && (x.checks === 'pending' || ['clean', 'unstable', 'has_hooks'].includes(x.pr.mergeable_state)));
+  if (busy) return { action: 'wait', pr: busy.pr };
+  const next = live.find((x) => x.behind > 0);
+  return next ? { action: 'update', pr: next.pr } : { action: 'none' };
+}
+/** The contexts the base branch's rules require (rulesets, then classic protection); [] when none are found. */
+async function requiredOf(repo, branch) {
+  const rules = await api('GET', `/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`);
+  const out = new Set();
+  if (rules.status === 200 && Array.isArray(rules.data)) for (const r of rules.data) if (r.type === 'required_status_checks') for (const c of r.parameters?.required_status_checks || []) out.add(c.context);
+  if (!out.size) {
+    const p = await api('GET', `/repos/${repo}/branches/${encodeURIComponent(branch)}/protection/required_status_checks`);
+    if (p.status === 200) for (const c of p.data?.contexts || []) out.add(c);
+  }
+  return [...out];
+}
+/** One opted-in repository: its auto-merge PRs, at most one brought up to date. */
+async function keepAutoRepo(repo, open, opts, log) {
+  const listed = open.filter(autoCandidate).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  if (!listed.length) return { seen: 0, updated: 0 };
+  const required = new Map(), list = [];
+  for (const l of listed) {
+    let pr = await must('GET', `/repos/${repo}/pulls/${l.number}`);
+    for (let i = 0; i < 4 && (pr.mergeable_state === undefined || pr.mergeable_state === null || pr.mergeable_state === 'unknown'); i++) { await sleep(opts.retryMs ?? 3000); pr = await must('GET', `/repos/${repo}/pulls/${l.number}`); }
+    if (pr.state !== 'open' || !autoCandidate(pr)) continue;
+    const base = pr.base.ref;
+    if (!required.has(base)) required.set(base, await requiredOf(repo, base));
+    const [cmp, runs, st] = await Promise.all([
+      must('GET', `/repos/${repo}/compare/${encodeURIComponent(base)}...${pr.head.sha}`),
+      must('GET', `/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`),
+      must('GET', `/repos/${repo}/commits/${pr.head.sha}/status?per_page=100`),
+    ]);
+    const item = { pr, behind: Number(cmp?.behind_by ?? 0), checks: checksState(runs?.check_runs, st?.statuses, required.get(base)) };
+    list.push(item);
+    if (pr.mergeable_state === 'dirty') log(`hands: ${repo}: auto-merge #${pr.number} (${pr.head.ref}) is conflicted; its owner resolves it`);
+    else if (item.checks === 'red') log(`hands: ${repo}: auto-merge #${pr.number} (${pr.head.ref}) has a failed required check; left alone`);
+  }
+  const pick = autoPick(list);
+  if (pick.action === 'wait') { log(`hands: ${repo}: auto-merge #${pick.pr.number} (${pick.pr.head.ref}) is up to date and its checks run or it merges; the others wait for it`); return { seen: list.length, updated: 0 }; }
+  if (pick.action === 'none') { log(`hands: ${repo}: ${list.length} auto-merge PR(s), none to bring up to date`); return { seen: list.length, updated: 0 }; }
+  const pr = pick.pr;
+  const r = await api('PUT', `/repos/${repo}/pulls/${pr.number}/update-branch`, { expected_head_sha: pr.head.sha });
+  if (r.status !== 202) throw new Error(`${repo}: auto-merge #${pr.number} is behind ${pr.base.ref}, but update-branch answered ${r.status}: ${JSON.stringify(r.data).slice(0, 200)}`);
+  log(`hands: ${repo}: applied update-branch to auto-merge #${pr.number} (${pr.head.ref}), the oldest behind ${pr.base.ref}; its checks run again and auto-merge goes on`);
+  return { seen: list.length, updated: 1 };
 }
 
 // --- GitHub ---------------------------------------------------------------------------------------
@@ -384,7 +482,8 @@ async function discover() {
   const out = [];
   for (const r of repos.filter((x) => !x.archived)) {
     const [settings, kit] = await Promise.all([api('GET', `/repos/${r.full_name}/contents/${SETTINGS_PATH}`), api('GET', `/repos/${r.full_name}/contents/.harness/kit.lock.json`)]);
-    if (settings.status === 200 || kit.status === 200) out.push({ repo: r.full_name, settings: settings.status === 200, kit: kit.status === 200 });
+    const text = settings.status === 200 && typeof settings.data?.content === 'string' ? Buffer.from(settings.data.content, 'base64').toString('utf8') : null;
+    if (settings.status === 200 || kit.status === 200) out.push({ repo: r.full_name, settings: settings.status === 200, kit: kit.status === 200, ...(text !== null && keepsAutoMerge(text) ? { keep_auto_merge: true } : {}) });
   }
   return out;
 }
@@ -440,16 +539,20 @@ async function main() {
     const opts = { hours: keepHours(), bot: process.env.SLUG ? `${process.env.SLUG}[bot]` : undefined, retryMs: Number(process.env.HANDS_KEEP_RETRY_MS || 3000) };
     const only = opt('--only')?.toLowerCase();
     // every enrolled repository and the control repository itself (hands-update moves its pin too)
-    const all = (await discover()).map((x) => x.repo);
+    const found = await discover();
+    const all = found.map((x) => x.repo);
+    const auto = new Set(found.filter((x) => x.keep_auto_merge && !paused(x.repo)).map((x) => x.repo.toLowerCase()));
     const self = process.env.GITHUB_REPOSITORY;
     if (self && !all.some((r) => r.toLowerCase() === self.toLowerCase())) all.push(self);
     const repos = all.filter((r) => !only || r.toLowerCase() === only);
-    let total = 0, updated = 0, asked = 0, failed = 0;
+    if (only && !repos.length) { note(`hands: FAIL ${opt('--only')}: not a repository the App keeps`); console.log(JSON.stringify({ watched: 1, updated: 0, asked: 0, kept: 0, opted: auto.size })); process.exitCode = 1; return; }
+    let total = 0, updated = 0, asked = 0, kept = 0, failed = 0;
     for (const repo of repos) {
-      try { const r = await keepRepo(repo, opts, note); total += r.seen; updated += r.updated; asked += r.asked; } catch (e) { failed++; note(`hands: ${repo}: FAIL ${e.message}`); }
+      try { const r = await keepRepo(repo, opts, note, auto.has(repo.toLowerCase())); total += r.seen; updated += r.updated; asked += r.asked; kept += r.kept; } catch (e) { failed++; note(`hands: ${repo}: FAIL ${e.message}`); }
     }
-    note(`hands: ${total} open kit update PR(s) watched, ${updated} brought up to date, ${asked} merge(s) asked of a coordinator`);
-    console.log(JSON.stringify({ watched: total + failed, updated, asked }));
+    note(`hands: ${total} open PR(s) watched, ${updated} kit update(s) and ${kept} auto-merge PR(s) brought up to date, ${asked} merge(s) asked of a coordinator; ${auto.size} repositor${auto.size === 1 ? 'y keeps' : 'ies keep'} auto-merge PRs`);
+    // opted: while any repository opts in, the workflow stays on (an auto-merge PR may open at any time)
+    console.log(JSON.stringify({ watched: total + failed, updated, asked, kept, opted: auto.size }));
     if (failed) process.exitCode = 1;
     return;
   }

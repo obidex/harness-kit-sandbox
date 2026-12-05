@@ -69,7 +69,8 @@
     session at the expected finish; at most three per wait (C25), each recorded on the card (C22) and
     deleted at DONE (C23). The merge itself wakes the thread for C13. Never wait by sleeping in
     conversation. A wait past the prompt-cache window (about an hour) leaves a C04 handover and ends.
-- **A07 Context budget.** Compact before about 200k tokens. Noisy steps (install, build, lint,
+- **A07 Context budget.** Past about 200k tokens a thread hands over to a fresh one (C29) rather than
+  compacting; a resume after more than a day cut off does the same. Noisy steps (install, build, lint,
   test) write to a log file and print only exit code and summary; read the log only on failure.
 - **A25 A wake costs the whole context (K070).** Every wake re-reads the thread's context, so a turn
   that only notes a finished task costs as much to start as one that works. Measured on one busy day
@@ -108,7 +109,7 @@
   or a quick helper, medium where results hold, high for hard work and long unattended runs, xhigh or
   max only where a gain was measured. A subagent is named with its model and effort, or it inherits
   the thread's. The coordinator names both when it starts a thread, and its state note names the models
-  used; only the coordinator switches a thread's model. A long thread hands over (C04) and starts clean (`/clear`, or a fresh thread) rather
+  used; only the coordinator switches a thread's model. A long thread hands over (C29) and the work goes on in a fresh thread rather
   than compacting a cold context. The coordinator reads `/usage` once a week and puts one line in the
   weekly brief.
 - **A24 The one-time permission line.** When a step on an approved, reviewed card is stopped by a
@@ -187,7 +188,7 @@
 | A04 | always | Kit files are present as a pinned copy with a recorded version. | K001 | script: `harness.mjs status`: `.harness/VERSION` matches the lock and every managed file matches its hash. |
 | A05 | always | Settings are project-edited only; sessions cannot edit them. | K001; ERP settings · D289; WEB CLAUDE.md · W138 | script: settings deny edits to themselves and admin merges. judgment: settings changes came through owner or reviewed PR. |
 | A06 | a session opens a PR, or waits on CI or another event | The thread subscribed to its PR's activity when it opened it; GitHub auto-merge (squash) was turned on only once nothing but the checks remained, only where the settings file allows it with a blank default squash body, and was off across any later push until that commit cleared the same gate; where it was off the thread merged by hand on green; a bot's or reviewer model's comment was checked in the code before acting, scope or design asks were answered and escalated, not built, and a fourth push for the same failing check or comment did not happen (the coordinator had it); waits still ended the turn on a watcher or one `send_later` self-reminder at the expected finish (at most three per wait); no conversation polling; handovers for long waits; reminders deleted at DONE. | ERP run-card §7, wait-for script · D258; WEB run-card §7 · W221; K020; K069 (owner-approved roadmap #194: Claude Ship's rules for open pull requests) | script: a watcher script exists with a self-test; `hands.mjs validate` refuses a settings file that allows auto-merge with a squash default body other than blank; `metrics.mjs` reports how long merged agent PRs sat green. judgment: sampled PRs show the subscription, auto-merge set after the gate and never across an unreviewed push, at most three pushes per failing check or comment, and comments from bots checked before they were acted on. |
-| A07 | long sessions or noisy commands | Sessions compact on time; noisy steps print summaries. | ERP CLAUDE.md, run-card §4 · D260; WEB run-card §4 | judgment: sampled transcripts show logged noisy steps. |
+| A07 | long sessions or noisy commands | Sessions past about 200k tokens, or resumed after more than a day, hand over to a fresh thread (C29) instead of compacting; noisy steps print summaries. | ERP CLAUDE.md, run-card §4 · D260; WEB run-card §4; K097 | judgment: sampled transcripts show logged noisy steps. |
 | A08 | a PR is open | No burst of unfinished pushes cancelled CI repeatedly. | ERP run-card §1 · D266 | judgment: sample push timelines on recent PRs. |
 | A09 | shell scripts or commands are written | Scripts avoid the listed traps. | WEB run-card §10 · W097, W139; WEB AGENTS §8 · W230 | script: lint for `grep -c` in pipelines and `) && echo OK` patterns. |
 | A10 | a cloud session merges or updates a PR branch | Squash commits on the default branch carry no Claude trailer; PR branches are updated on the server, not by a pushed local merge. | ERP · D290; K021 | script: scan recent default-branch commits for `Co-authored-by` trailers naming Claude. judgment: sampled PRs show server-side branch updates. |

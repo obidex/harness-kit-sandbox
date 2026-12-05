@@ -3,22 +3,24 @@
 > Lookup only, never loaded. Part of K049. The roles are O06 and A23; this file holds the facts they
 > are tuned to and Anthropic's effort advice. Re-check the facts when a model or a default changes.
 
-## Facts (checked 19 Nov 2026, from the session records of one owner's projects; the builder and review rows set by K066, 25 Nov 2026)
+## Models and effort, one table (facts checked 19 Nov 2026 from the session records of one owner's projects; roles set by K066, 25 Nov 2026)
 
-| Run | Model | Effort | How it was checked |
+| Run | Model | Effort | Source |
 |---|---|---|---|
-| Coordinator (the project chat) | Opus 5.5 | low | its session record |
+| Coordinator (the project chat), routing and short replies | Opus 5.5, as set by the platform | low or medium | its session record |
 | Coordinator's planning (a batch, a card's design) | Fable 5.2 | high | K066 (owner, 25 Nov 2026) |
-| Builder thread, clear and bounded work | Opus 5.5 (1M context) | medium | K066; Sonnet 5.5 on 19 Nov, no longer the default |
-| Builder thread, risky or machine work | Opus 5.5 (1M context) | high | a recent thread's session record; K066 |
-| Builder thread, a rules or process package | Opus 5.5 (1M context) | medium | its own session record; K066 |
-| Builder thread, a tier-3 change (C09) | Fable 5.2 | high | K066 |
-| Fresh-context independent reviewer (C10) | Fable 5.2, named by the call | high | K066; before it, the parent's model unless named |
-| Other subagents | the parent thread's model, unless the call names one | the parent's | Claude Code's subagent default; not named in most cards |
-| Scheduled "OK" kickoff task | Haiku 5.5 | default | the task's settings |
+| Builder thread, clear and bounded (tier 1-2), and a rules or process package | Opus 5.5 (1M context) | medium | K066; Sonnet 5.5 on 19 Nov, no longer the default |
+| Builder thread, hard, risky, machine or unattended work (tier 1-2) | Opus 5.5 (1M context) | high | a recent thread's session record; K066 |
+| Tier-3 change (C09) | Fable 5.2 | high | K066 |
+| Fresh-context independent reviewer (C10, O07) | Fable 5.2, named by the call | high | K066; before it, the parent's model unless named |
+| Log digest, read-only helper; the state note and a failed log, briefs in `lookups.md` (K070) | Haiku 5.5 | low | O06 |
+| Other subagents | the parent thread's model, unless the call names one | the parent's | Claude Code's subagent default |
+| Scheduled helper task (a daily start, a check-in, a kickoff), named in its settings, never the account default | Haiku 5.5 | low | O06, K058; the task's settings |
 | Event-fired coordinator and doorbell tasks | the account default (no model set) | default | the tasks' settings |
 | CI jobs that call the API (credit check, failure digest) | Haiku 5.5 | none | the workflow files |
+| Second review of a pull request, and the full check of existing code (`review.md`) | Sonnet; Opus on high-risk paths | medium | K054, K055 |
 | The owner's laptop (Remote Control and his own sessions) | his largest model at the top effort | top | his screenshot of 11 Nov 2026; he changes it, never an agent |
+| Anything at `xhigh` or `max` | | only with a measured gain, recorded on its card | Effort, below |
 
 **21 Nov 2026:** a scheduled daily-start check that named no model stopped on the weekly limit of
 the account's default model. Since K058 every helper task names Haiku in its settings.
@@ -47,18 +49,3 @@ credit, not on this allowance, and keep their own models.
 - Subagents can be a large share of a session's cost. A subagent call names its model and effort when
   the parent's would be wasteful (a read-only search on a smaller model); otherwise it inherits them, knowingly.
 - Re-tune effort when the model changes; levels rank the same across models but think different amounts.
-
-## How the roles apply it
-
-| Work | Model | Effort |
-|---|---|---|
-| Log digest, read-only helper; the state note and a failed log, briefs in `lookups.md` (K070) | Haiku | low |
-| Scheduled helper task (a daily start, a check-in, a kickoff), named in its settings, never the account default (O06, K058) | Haiku | low |
-| Builder thread, clear and bounded (tier 1-2) | Opus | medium |
-| Builder thread, hard, risky or unattended (tier 1-2) | Opus | high |
-| Tier-3 change (C09) | Fable | high |
-| A coordinator's planning (a batch, a card's design) | Fable | high |
-| Independent review (C10, O07) | Fable | high |
-| Second review of a pull request, and the full check of existing code (`review.md`, K054, K055) | Sonnet; Opus on high-risk paths | medium |
-| Coordinator turns (routing, short replies) | as set by the platform | low or medium |
-| Anything at `xhigh` or `max` | only with a measured gain, recorded on its card | |

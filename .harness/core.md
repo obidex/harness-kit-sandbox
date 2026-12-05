@@ -78,6 +78,11 @@
   self-reminder (or watcher) at the expected finish. A wake reads the real state, then continues or
   sets one more; 3 per wait, then STOPPED with why. Merge decisions read the PR, never another thread's
   message alone.
+- **C29 Long or cut-off threads hand over.** A thread past about 200k tokens of context, or woken after
+  more than a day cut off, starts no new step: it writes its C16 handover on its card, retires its
+  reminders, watchers and PR subscriptions, and ends `STOPPED — handed over (C29)`. The coordinator
+  continues the card in a fresh thread and never relays a new ask into the old one; a coordinator
+  writes its own handover on its state issue and starts its successor before it ends.
 
 ## Finishing work
 

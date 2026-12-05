@@ -21,6 +21,11 @@ decides when that credit is spent: it is on only between his command and the end
   re-creates it, and a status report says "installed, off" or "on until <time>", never just "on".
 - `node .harness/tools/review.mjs switch` says whether it is on, until when and where that end time
   lives (the file or the variable); with `--until <value>` it checks a value instead. It sets nothing.
+- **The pull-request reviewer alone** (K098): `"pull_requests": "off"` in the settings file switches off
+  the review of pull requests and nothing else; the end time keeps governing the full check of existing
+  code (`sweep.mjs`), which never reads it. Turning a review off spends nothing, so it needs no owner's
+  command; `"on"` (or leaving it out) changes nothing, and any other value switches the reviewer off.
+  `switch` prints it as `pull_requests`.
 
 ## Where the settings live (K060)
 
@@ -35,6 +40,7 @@ default branch, never from the pull request, so a pull request cannot switch its
   "federation_rule": "fdrl_…", "organization": "<uuid>", "service_account": "svac_…", "workspace": "wrkspc_…",
   "sweep_rule": "fdrl_…",
   "provider": "anthropic or openrouter (K081; anthropic when left out)",
+  "pull_requests": "off, to stop the pull-request reviewer alone (K098; on when left out)",
   "note": "free text",
   "scope": "What this project has decided is not a defect, in a few plain lines (K080)"
 }

@@ -78,6 +78,14 @@
         "renew_days": { "type": "integer", "minimum": 1, "maximum": 60 }
       }
     },
+    "keep": {
+      "description": "What the control repository's hands-keep job keeps up to date here besides kit update PRs (K098). Read by hands-keep only; apply writes nothing for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_merge": { "description": "Bring open same-repository pull requests with auto-merge on up to date with their base, oldest first and one at a time, through the App (its push starts the checks). Never a draft, a fork's, a Dependabot one, a conflicted one or one whose required checks failed.", "type": "boolean" }
+      }
+    },
     "prune": {
       "description": "Also delete live rulesets or labels this file does not name. Off by default.",
       "type": "object",
