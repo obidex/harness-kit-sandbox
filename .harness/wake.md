@@ -24,7 +24,8 @@ each run is short and fresh: it starts on an event, reads the state, acts, write
    project's STATE issue. The run removes it as its very last step. The claim on any open issue
    counts, so a run can't make room for a second one by replacing the STATE issue. Its removal is an
    event: if any issue still carries `wake`, the job starts the next run, taking the first one that
-   is under its caps. A claim older than 6 hours is a run that died; the next decision clears it.
+   is under its caps. So is the run's "Run ended" comment (`wake.mjs ended`, K100), after which the job
+   removes the claim itself. A claim older than 6 hours is a run that died; the next decision clears it.
 4. **The receipt.** Before firing, the job posts a receipt comment on the STATE issue, which is what
    the caps count, so no run ever starts uncounted. Then it fires the project's scheduled task
    (`/fire`, below) and posts the session link on the STATE issue and on the woken issue. A fire that
@@ -127,7 +128,8 @@ name the task with `--task <trig id>`; the receiver's own file always wins. With
 hand-off only queues. A repository that lowered its cap (`WAKE_DAILY_CAP`) writes the same number
 there as `"dailyCap"`: a session cannot read an Actions variable, and the file can only lower the cap.
 A repository whose coordinator keeps its STATE issue by hand is read through the label
-`coordinator-state`; one with no STATE issue gets `NOTHING`.
+`coordinator-state`; one with no STATE issue gets `NOTHING`. `wake.mjs status` reads the same issue and says
+which it read (`stateBy`: `job` or `hand`; K099).
 
 **Counts and stops.** A hand-off receipt counts as a run in every cap, and its failed start as a
 failed start, when its author may write to the repository; a stranger's comment counts for nothing.
@@ -189,7 +191,11 @@ The scheduled task's saved prompt says this. Each run:
    the models its threads used (§6).
 4. Removes `coordinator-running` from the STATE issue as its last GitHub step, then ends. A run that
    cannot finish writes why in STATE and still removes the claim. A run never opens a new issue only
-   to continue its own work past the per-issue cap.
+   to continue its own work past the per-issue cap. A run whose label removal is refused (or that has
+   no label tool) runs `wake.mjs ended --repo <repository>` instead (K100) and obeys `WAKE-END:`: it
+   posts "Run ended" on the STATE issue, and the job (`issue_comment`) takes the claim off itself and
+   starts the next queued wake. A "Run ended" counts only from an account that may write, and only for
+   starts before it; until one is posted the claim holds for 6 hours as before.
 
 A run never changes its own scheduled task, the workflow or the caps. It never sets
 `coordinator-running`, on any issue: only the job claims (and `wake.mjs handoff`, K056), and with the
