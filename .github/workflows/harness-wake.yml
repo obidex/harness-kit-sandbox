@@ -4,7 +4,8 @@
 # Disposable, event-fired coordinators (K033, .harness/wake.md): the label `wake` on an issue or pull
 # request starts one fresh coordinator run through the project's scheduled task (/fire), at most one at
 # a time (the claim label `coordinator-running` on the STATE issue), and the job posts the run's
-# session link as the receipt. When a run removes its claim, a still-queued wake starts the next run.
+# session link as the receipt. When a run removes its claim, or posts "Run ended" (`wake.mjs ended`, K100;
+# the job then takes the claim off itself), a still-queued wake starts the next run.
 # Once a day the backstop starts a run only if a script sees work (a queued wake, a dead run's claim,
 # C15 stale work); it stops after 3 empty days, or after 3 runs for the same work with nothing moved
 # (one red exception). Caps (wake.mjs): 48 runs a day per repository, 12 a day per issue, counted from
@@ -28,6 +29,8 @@ on:
     types: [labeled, unlabeled]
   pull_request:
     types: [labeled]
+  issue_comment:
+    types: [created]    # K100: only a "Run ended" comment passes the job's `if`; any other is skipped at no cost
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
@@ -40,12 +43,6 @@ on:
 permissions:
   contents: read
 
-# One decision at a time. GitHub keeps only the newest pending run of a group; a dropped one loses
-# nothing, because its `wake` label stays and the end of the current run, or the backstop, reads it.
-concurrency:
-  group: harness-wake
-  cancel-in-progress: false
-
 jobs:
   wake:
     if: >-
@@ -53,8 +50,15 @@ jobs:
       (github.event.action == 'labeled' && github.event.label.name == 'wake' &&
        (github.event_name == 'issues' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))) ||
       (github.event.action == 'unlabeled' && github.event.label.name == 'coordinator-running') ||
+      (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '<!-- wake-run-ended -->')) ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ${{ vars.CHORE_RUNNER || vars.RUNNER || 'ubuntu-latest' }}
+    # One decision at a time. GitHub keeps only the newest pending run of a group; a dropped one loses
+    # nothing, because its `wake` label stays and the end of the current run, or the backstop, reads it.
+    # On the job, not the workflow (K100): a comment skipped at `if` never enters it, so it displaces nothing.
+    concurrency:
+      group: harness-wake
+      cancel-in-progress: false
     timeout-minutes: 3
     permissions:
       contents: read
@@ -79,7 +83,7 @@ jobs:
           WAKE_ROUTINE_TOKEN: ${{ secrets.WAKE_ROUTINE_TOKEN }}
           WAKE_START: ${{ vars.WAKE_START }}
           WAKE_DAILY_CAP: ${{ vars.WAKE_DAILY_CAP }}
-          EVENT: ${{ github.event_name == 'issues' && github.event.action || github.event_name == 'pull_request' && 'labeled' || github.event_name }}
-          ISSUE: ${{ github.event.issue.number || github.event.pull_request.number || inputs.issue }}
+          EVENT: ${{ github.event_name == 'issues' && github.event.action || github.event_name == 'pull_request' && 'labeled' || github.event_name == 'issue_comment' && 'ended' || github.event_name }}
+          ISSUE: ${{ github.event_name != 'issue_comment' && (github.event.issue.number || github.event.pull_request.number) || inputs.issue }}
           LABEL: ${{ github.event.label.name }}
         run: node .harness/tools/wake.mjs fire --repo "$GITHUB_REPOSITORY" --event "$EVENT" ${ISSUE:+--issue "$ISSUE"} ${LABEL:+--label "$LABEL"}
