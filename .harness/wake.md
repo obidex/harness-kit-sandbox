@@ -125,7 +125,10 @@ blocked, a blocker closed, an action proven.
 **What the receiver provides.** `.github/wake.json` on its default branch, `{ "runTask": "trig_…" }`:
 the id of its coordinator-run scheduled task (Setup, step 1). Until it has one, the sender may
 name the task with `--task <trig id>`; the receiver's own file always wins. With neither, a
-hand-off only queues. A repository that lowered its cap (`WAKE_DAILY_CAP`) writes the same number
+hand-off only queues. A receiver that starts every run by label (K057) writes `"start": "label"` there too
+(K103): a hand-off then calls no task, sets no claim and writes no receipt; it removes and sets `wake` again on
+the item, and the receiver's own job decides and starts, so a task a sender may not fire (one the owner saved
+by hand refuses `fire_trigger`) is never called. It answers `QUEUED`; with no open item named, `NOTHING`. A repository that lowered its cap (`WAKE_DAILY_CAP`) writes the same number
 there as `"dailyCap"`: a session cannot read an Actions variable, and the file can only lower the cap.
 A repository whose coordinator keeps its STATE issue by hand is read through the label
 `coordinator-state`; one with no STATE issue gets `NOTHING`. `wake.mjs status` reads the same issue and says
@@ -232,9 +235,8 @@ GitHub trigger on it.
    Labeled". The Claude GitHub App must be installed on the repository. Turn the task's notifications
    off, or every run reaches the owner's phone.
 2. **The switch.** Set `WAKE_START` to `label`. Delete the Actions variable `WAKE_ROUTINE_URL` and the
-   secret `WAKE_ROUTINE_TOKEN`: nothing reads them any more. The task's API trigger may go too, but a
-   hand-off (K056) still starts the task with `fire_trigger`: after removing it, prove one hand-off
-   start, and add the API trigger back if that start fails.
+   secret `WAKE_ROUTINE_TOKEN`: nothing reads them any more. Add `"start": "label"` to `.github/wake.json` (K103):
+   hand-offs then wake the item instead of calling the task with `fire_trigger`.
 3. **Prove it once.** Set `wake` on a test issue. The STATE issue gets the receipt, "Run signalled",
    and then the run's own first comment; the run removes the claim as its last step.
 

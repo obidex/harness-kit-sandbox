@@ -578,6 +578,12 @@ export function runTaskOf(text) {
   return /^trig_[A-Za-z0-9]+$/.test(String(j?.runTask || '')) ? j.runTask : null;
 }
 
+/** K103: the receiver starts every run by its claim label (`"start": "label"` in RUN_TASK_FILE). A hand-off
+ *  then starts nothing itself and calls no task: it wakes the item again, and the job decides and starts. */
+export function labelStartOf(text) {
+  try { return JSON.parse(text)?.start === 'label'; } catch { return false; }
+}
+
 /** The receiving repository's daily cap as its file states it (`dailyCap`): lower only, as WAKE_DAILY_CAP. */
 export function capOf(text) {
   try { return capFrom(JSON.parse(text)?.dailyCap); } catch { return DAILY_CAP; }
@@ -585,8 +591,13 @@ export function capOf(text) {
 
 /** What a hand-off does with the decision. Pure.
  *  out: { say: START|QUEUED|NOTHING, why, claim (set it and write the receipt), label (set `wake` on the issue) } */
-export function handoffPlan(d, { task, issue = null }) {
+export function handoffPlan(d, { task, issue = null, byLabel = false }) {
   const can = !!issue && issue.open && !issue.isState && !issue.labels.includes(STOPPED);   // an issue the label may wait on
+  // K103: a receiver that starts by label gets its `wake` label set again (removed, then added): the job's
+  // own start, its receipt and its claim. No claim, no receipt and no task call here: nothing to refuse.
+  if (d.act === 'fire' && byLabel) return can
+    ? { say: 'QUEUED', why: `${RUN_TASK_FILE} says the receiver starts by label: \`${WAKE}\` is set again on #${issue.number}, and its job starts the run`, claim: false, label: false, rewake: true }
+    : { say: 'NOTHING', why: `${RUN_TASK_FILE} says the receiver starts by label, and no open issue was named to wake`, claim: false, label: false };
   if (d.act === 'fire') {
     if (task) return { say: 'START', why: d.why, claim: true, label: false };
     return { say: can ? 'QUEUED' : 'NOTHING', why: `the repository names no coordinator-run task (${RUN_TASK_FILE}) and --task gave none`, claim: false, label: can };
@@ -683,7 +694,14 @@ async function runHandoff(repo, { issue, from, failed, dry, task: given }) {
     // the sender may name the task only while the receiver names none: the receiver's own word wins
     if (!task) task = runTaskOf(JSON.stringify({ runTask: given }));
   }
-  const p = handoffPlan(d, { task, issue: it });
+  const p = handoffPlan(d, { task, issue: it, byLabel: labelStartOf(file) });
+  if (p.rewake) {
+    if (dry) return done('DRY', `would wake #${it.number} again; ${p.why}; nothing written`);
+    if (d.clearClaim) for (const n of claimed) await unclaim(repo, n);   // K095: a dead label start's claim
+    await gh('DELETE', `/repos/${repo}/issues/${it.number}/labels/${WAKE}`).catch(() => {});
+    await gh('POST', `/repos/${repo}/issues/${it.number}/labels`, { labels: [WAKE] });
+    return done(p.say, p.why);
+  }
   if (p.label) await queueIt();
   if (!p.claim) return done(p.say, `${p.why}${p.label ? `; \`${WAKE}\` is on #${it.number}: the run that is on, or the next start, takes it` : ''}`);
   if (!dry) {
