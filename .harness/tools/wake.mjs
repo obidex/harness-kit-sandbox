@@ -191,7 +191,13 @@ export function decide({ event, label, issue = null, claim = false, paused = fal
   // CLAIM_TTL_H: a trigger that never fires must not turn every wake into a new start that spends the caps
   // hand-offs share; a hand-off starts its run itself, so it does not repeat that dead start.
   // K100: a run that posted "Run ended" (`ended`, from runEnded) holds no claim, whatever its label says.
-  const dead = claim && (!lastFire || now - lastFire.at > CLAIM_TTL_H * HOUR || (unanswered && event === 'handoff') || ended);
+  // #102: the newest start is a hand-off released by its own fail mark (a failed fire_trigger, or a read-back that
+  // failed after its receipt), and no other start was written that it had not read (`seen`): no run is behind it,
+  // so its claim is released too. A start beside it that it never read may keep the run, so that claim stays
+  const released = lastFire?.via === 'handoff' && lastFire.id != null && Number.isInteger(lastFire.seen)
+    && led.some((e) => e.kind === 'fail' && e.via === 'handoff' && e.released === lastFire.id)
+    && !fires.some((e) => e !== lastFire && (e.id == null || e.id > lastFire.seen));
+  const dead = claim && (!lastFire || now - lastFire.at > CLAIM_TTL_H * HOUR || (unanswered && event === 'handoff') || ended || released);
   const busy = claim && !dead;
   const total = (n) => fires.filter((e) => e.issue === n).length;
   const issueCapped = (n) => recent.filter((e) => e.issue === n).length >= ISSUE_CAP;
@@ -393,6 +399,24 @@ async function recentComments(repo, now = Date.now()) {
   if (cut) throw new Error(`more than ${max * 100} comments in ${LEDGER_DAYS} days: the receipts cannot all be read, so no run starts`);
   return items;
 }
+/** #98: the STATE issue's own comments from `back` ms before now. Every start's receipt, failed start and "started"
+ *  record is written there, and an issue's own listing shows a comment as soon as it exists, while the
+ *  repository-wide listing can lag one written seconds ago. So every start decision after a receipt reads this
+ *  (the hand-off's read-back, the job's back-off, `--failed`, `started`); the caps still count the whole repository.
+ *  A cut-off listing fails closed. */
+async function stateComments(repo, n, back = HOUR) {
+  const max = 20, { items, cut } = await ghPages(gh, `/repos/${repo}/issues/${n}/comments?since=${new Date(Date.now() - back).toISOString()}`, { max });
+  if (cut) throw new Error(`more than ${max * 100} comments on #${n} in ${Math.round(back / 60e3)} minutes: the receipts cannot all be read, so no run starts`);
+  return items;
+}
+/** Read again, up to three times, before giving up (a listing or a permission read that fails once). */
+async function reread(fn) {
+  let err = null;
+  for (let i = 0; i < 3; i++) {
+    try { return await fn(); } catch (e) { err = e; if (i < 2) await new Promise((ok) => setTimeout(ok, Number(process.env.WAKE_REREAD_MS ?? 2000))); }
+  }
+  throw err;
+}
 
 /** The STATE issue: the first open one this job opened with the marker; else the first closed one,
  *  reopened; else a new one. */
@@ -503,14 +527,11 @@ async function runFire(repo, { event, issue, label }) {
   const backedOff = async (mine) => {
     const me = { kind: 'fire', via: d.via, id: mine?.id ?? null, at: Date.parse(mine?.created_at), seen };
     let keeper = null, all = null, err = null;
-    for (let i = 0; i < 3 && !all; i++) {
-      try { all = await receipts(repo); } catch (e) { err = e; await new Promise((ok) => setTimeout(ok, Number(process.env.WAKE_REREAD_MS ?? 2000))); }
-    }
-    // the repository-wide listing failed: a hand-off writes its receipt on the STATE issue, so read that issue's
-    // own comments (from an hour before this receipt) before giving up
+    // #98: a hand-off writes its receipt on the STATE issue, so read that issue's own comments (an hour back), which
+    // never lag the way the repository-wide listing can; that listing is the fallback when this one fails
+    try { all = await reread(async () => ledgerOf(repo, await stateComments(repo, s.st.number))); } catch (e) { err = e; }
     if (!all) {
-      try { all = await ledgerOf(repo, await pages(`/repos/${repo}/issues/${s.st.number}/comments?since=${new Date((me.at || Date.now()) - HOUR).toISOString()}`)); }
-      catch (e) { err = e; }
+      try { all = await receipts(repo); } catch (e) { err = e; }
     }
     if (!all) {
       // fail closed: unread receipts may hide a hand-off that already started its run, so nothing starts here.
@@ -614,6 +635,8 @@ export const HANDOFF_SETTLE_MS = 8000;   // the settle time: a job receipt writt
 // can be written up to a second after it; the hand-off reads only once every such receipt exists (K064)
 export const HANDOFF_READ_MS = HANDOFF_SETTLE_MS + 2000;
 export const HANDOFF_RELEASE_MIN = 30;   // --failed releases only a start this recent
+// tests shorten the read wait with HANDOFF_READ_MS (#98: the old name, HANDOFF_SETTLE_MS, set this wait, never the settle time)
+const readMs = () => Number(process.env.HANDOFF_READ_MS ?? HANDOFF_READ_MS);
 
 /** K064: the one rule for who keeps the start between a hand-off's receipt `h` and a job receipt `j`
  *  that did not read it when the job decided (`j.seen`, the newest receipt id the job read). The hand-off
@@ -670,7 +693,13 @@ async function runHandoff(repo, { issue, from, failed, dry, task: given }) {
   if (failed !== undefined) {
     // the start being released is the newest hand-off receipt for this item (another sender's receipt, one
     // that yielded, may be newer), recent, not already marked failed, and with no run of the job after it
-    // (a job receipt that backed off from this start, K064, is no run: the claim is still this start's)
+    // (a job receipt that backed off from this start, K064, is no run: the claim is still this start's).
+    // #98: read after the read wait, from the STATE issue's own comments, so a job that claimed just before and
+    // whose receipt is still landing is seen: its claim is never taken from it
+    let led = [];
+    if (!dry) await new Promise((r) => setTimeout(r, readMs()));
+    try { led = await reread(async () => ledgerOf(repo, await stateComments(repo, st.number, (HANDOFF_RELEASE_MIN + 5) * 60e3))); }
+    catch (e) { return done('NOTHING', `the receipts could not be read (${String(e.message).slice(0, 120)}), so nothing is released; the claim waits for the next decision`); }
     const last = led.filter((e) => e.kind === 'fire' && e.via === 'handoff' && (e.issue ?? null) === (it?.number ?? null)).at(-1);
     if (!last || Date.now() - last.at > HANDOFF_RELEASE_MIN * 60e3 || led.some((e) => e.at >= last.at && ((e.kind === 'fail' && e.via === 'handoff') || (e.kind === 'fire' && e.via !== 'handoff' && !jobBacksOff(last, e, led))))) return done('NOTHING', 'no hand-off start is open here: nothing released');
     if (!dry) {
@@ -716,8 +745,21 @@ async function runHandoff(repo, { issue, from, failed, dry, task: given }) {
     // one run at a time, also when two starts are written at the same moment: wait, then read who else
     // wrote a receipt around this one. The loser starts nothing; its receipt stays counted and the claim
     // stays with the start that keeps it.
-    await new Promise((r) => setTimeout(r, Number(process.env.HANDOFF_SETTLE_MS ?? HANDOFF_READ_MS)));
-    const near = (await receipts(repo)).filter((e) => e.kind === 'fire' && e.id != null && !seen.has(e.id));   // every start written since this decision read the receipts
+    await new Promise((r) => setTimeout(r, readMs()));
+    // #98: read back from the STATE issue's own comments, which show a receipt written inside the settle time at once
+    let near;
+    try { near = (await reread(async () => ledgerOf(repo, await stateComments(repo, st.number)))).filter((e) => e.kind === 'fire' && e.id != null && !seen.has(e.id)); }   // every start written since this decision read the receipts
+    catch (e) {
+      // #102: the read-back failed, so whether another start was written beside this one is unknown. This start is
+      // released by a fail mark naming its own receipt: it starts nothing, and the next decision (a wake, the
+      // backstop, another hand-off) treats the claim as released while this receipt is still the newest start
+      // (decide). The claim itself stays: it may already be another start's, so taking it could give two runs
+      const why = `the receipts could not be read back after this receipt (${String(e.message).replace(/\s+/g, ' ').slice(0, 120)})`;
+      let marked = !!mine?.id;
+      if (marked) await comment(repo, st.number, `${HANDOFF_FAIL_MARK}<!-- released ${JSON.stringify({ id: mine.id })} -->\nNot started from inside (hand-off from ${who}): ${why}.`).catch(() => { marked = false; });
+      await queueIt().catch(() => {});
+      return done(can ? 'QUEUED' : 'NOTHING', `${why}, so it starts nothing; ${marked ? 'the start is marked failed and the next decision releases its claim' : `the fail mark could not be written either, so the claim waits ${CLAIM_TTL_H} hours`}${can ? `; \`${WAKE}\` is on #${it.number}` : ''}`);
+    }
     if (!near.some((e) => e.id === mine?.id)) {
       // its own receipt does not count here (an account that may not write): no start, and no claim left behind
       if (!near.length) await unclaim(repo, st.number);   // the claim is its own only when no other start was written
@@ -750,7 +792,8 @@ async function main() {
     const st = await stateIssue(repo, { open: false });
     const refuse = (why) => { console.log(`WAKE-START: REFUSED — ${why}`); process.exitCode = 4; };
     if (!st) return refuse('there is no STATE issue');
-    const all = await recentComments(repo), writers = await writersOf(repo, all);
+    // #98: the STATE issue's own comments, a day back: every receipt and "started" record is written there
+    const all = await stateComments(repo, st.number, DAY), writers = await writersOf(repo, all);
     const led = ledger(all, { writers }), stateClaimed = st.state === 'open' && names(st).includes(CLAIM);
     // first which receipt is the start, then whether a run already spent that one
     const r0 = startOk({ ledger: led, stateClaimed });
@@ -761,12 +804,18 @@ async function main() {
     catch (e) { return refuse(`the start could not be recorded on #${st.number} (${String(e.message).slice(0, 120)})`); }
     let mineWrites = false;
     try { mineWrites = !!mine?.id && writer(mine, await writersOf(repo, [mine])); } catch { /* unread: not a record that counts */ }
-    if (!mineWrites) return refuse(`the start could not be recorded on #${st.number} by an account that may write`);
+    if (!mineWrites) {
+      // #102: a refused run's record must not spend the start later, when a permission read that failed once
+      // succeeds: it is taken back, so the job's start stays for a run that may work
+      let gone = !mine?.id;
+      if (mine?.id) await gh('DELETE', `/repos/${repo}/issues/comments/${mine.id}`).then(() => { gone = true; }, () => {});
+      return refuse(`the start could not be recorded on #${st.number} by an account that may write${gone ? '' : `; its record could not be taken back either (comment ${mine.id})`}`);
+    }
     // two runs racing: the older record wins. A listing that does not show this run's own comment yet
     // is read again; one that never shows it, and shows no other, is no reason to waste the start.
     let seen = [];
     for (let i = 0; i < 4; i++) {
-      const now2 = await recentComments(repo);
+      const now2 = await stateComments(repo, st.number, DAY);
       seen = usedSince(now2, r.at, await writersOf(repo, now2));
       if (seen.some((c) => c.id === mine.id)) break;
       await new Promise((ok) => setTimeout(ok, Number(process.env.WAKE_REREAD_MS ?? 1500)));

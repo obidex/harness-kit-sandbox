@@ -114,7 +114,9 @@ through the App (`update-branch`, pinned to the head it saw), and the App's push
 alone, and never holding the queue: a draft, a fork's PR, a Dependabot PR (its own bot rebases it, and an
 update spoils that), a kit update PR (kept as above), a conflicted one and one whose required checks failed
 (the base branch's required contexts; every check when none is required). The strict up-to-date rule stays.
-`HANDS_PAUSED` leaves a repository's PRs alone too.
+`HANDS_PAUSED` leaves a repository's PRs alone too. A head's check results are read with a token of their own
+(`Checks: read` and `Commit statuses: read` on the App; the step may fail alone), so an App installation without
+them fails only this part, with a line naming both permissions, and kit update PRs are kept as before.
 
 While any repository opts in, `hands-keep` stays on and runs hourly (only `hands-update` turns it on, so the
 session that lands a repository's opt-in turns it on once: `PUT .../actions/workflows/hands-keep.yml/enable` on the
@@ -123,6 +125,21 @@ refuses the key); a dispatch with the input `repo`
 (owner/name) keeps that repository at once, which a project's merge keeper or a session sends after a merge
 so the next PR moves within minutes. A run for one repository never turns the workflow off. A routine
 auto-merge update is a line in the job's log, not a report of its own; a refused one fails the run.
+
+## Starting a listed workflow as the App (K105)
+
+A repository can let a workflow run only when the hands App started it (its job checks `github.event.sender`), for a
+step that must never start from the owner's account, which agents also act through. `hands-start` is that start: the
+control repository's own `hands-start.json` (beside `HANDS_KIT_VERSION`, changed only by a reviewed pull request there)
+lists each such workflow as an entry, `{"<entry>": {"repo": "<owner>/<name>", "workflow": "<file>.yml", "ref":
+"<branch>", "inputs": {"<input>": "^<pattern>$"}}}`. A caller dispatches `hands-start` on main with the entry's name,
+its input values as one JSON object and an id of its own, which the run's name carries (`hands-start <entry> <id>`), so
+the caller finds its run and reads how it ended; what the started workflow then did is read where it ran. The token is
+minted for the entry's one repository with Actions write only; an unknown entry, an input the entry does not name or a
+value its pattern does not match whole starts nothing (`tools/start.mjs`). `hands-check` checks the list on every pull
+request (`hands.mjs control-check`). Who may dispatch `hands-start` is who may write Actions in the control repository:
+the binding to a person's intent (a press) lives with the caller, which names it in its own log. The App needs the
+`Actions: write` permission for this; without it the token step fails and nothing starts.
 
 ## GitHub-hosted minutes (O13)
 
@@ -154,6 +171,7 @@ repositories and K repositories that pin the kit:
 | `hands-alerts` | control repo | dispatch; hourly 08:00-22:00 Damascus only with `ALERTS_TICK=on` | 1 | ~1 per dispatch; ~450 with the tick on |
 | `hands-answer` | control repo | dispatch by the panel host, one per owner answer | 1 | ~1 per answer, plus the card's own scrub runs for the answer and wake comments |
 | `hands-explain` | control repo | dispatch by the panel host, one per Explain press; at most 3 requests a day per wake channel | 1 | ~1 per press, at most ~90 |
+| `hands-start` | control repo | dispatch by a caller allowed to start it (a host's own login), one per start of a workflow listed in `hands-start.json` (K105) | 1 | ~1 per start |
 | `hands-check` | control repo | each PR push there; each merge to main | 1 | ~1 per PR push, ~1 per merge |
 | `harness-audit` | each project | PR opened, pushed, reopened or edited; weekly | 1 | ~1 per PR event + 4 (a fork's PR always hosted) |
 | `harness-inbox` | each project | an issue labelled `inbox` or reopened | 1, only for a queued request | ~1 per request; 0 with a self-hosted `RUNNER` |
