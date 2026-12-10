@@ -50,7 +50,8 @@ written as a file; its rulebook's pointer to the register names the folder too. 
 started on the older kit and appended to the log is caught by the check and moves its entry into a
 file. That move removes lines from the closed log; when the move is word for word, the audit proves it itself and
 C17 passes with no baseline line (K079). A move that changed anything on the way is listed for C17 in the
-audit baseline (`commits`, with `why`), and C17 skips that commit only (K067).
+audit baseline (`commits`, with `why`), and C17 skips that commit only (K067): an entry is matched on the full
+SHA it names, so a short one that names more than one commit skips nothing.
 A written decision file is never edited; the one exception is a change that only takes out what a rule
 keeps out of files (a name, a host). Its commit is listed for C17 the same way, and the "never edited"
 test skips that commit only (K073). An edit that is already in history for any other reason is answered by

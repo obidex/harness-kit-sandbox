@@ -158,12 +158,23 @@ settle time: every receipt the rule makes it yield to exists by then. A start th
 (`--failed`, whose mark names the receipt) before the job's receipt keeps nothing. The job applies the
 same rule right after writing its receipt: when a hand-off keeps the run, the job backs off. It touches no claim, starts nothing, notes it on the STATE issue, and the
 `wake` label waits for that run; its receipt still counts in the caps. A job that cannot read the
-receipts back (three tries of the repository listing, then the STATE issue's own comments) fails
+receipts back (three tries of the STATE issue's own comments, then the repository listing) fails
 closed: its receipt is marked failed, it starts nothing and leaves the claim as it is, so wakes wait
 until the claim is released or counts as dead (6 hours). `wake.mjs started` judges by the
 same rule from the receipts alone, so the run a backed-off receipt could begin is refused even before
 the job's note lands. Receipts from before K064 never make the job back off: such pairs behave as
 before.
+
+**Start decisions read the STATE issue (kit#98, kit#102).** Every receipt, failed start and "started"
+record is written on the STATE issue, and that issue's own comment listing shows one at once, while the
+repository-wide listing can lag a comment written seconds ago. So everything that decides a start after
+a receipt reads the STATE issue's own comments: the hand-off's read-back, the job's back-off, `--failed`
+(after the same 10-second wait, so a job whose receipt is still landing keeps its claim) and `started`.
+The caps still count the whole repository. A hand-off whose read-back fails three times starts nothing:
+it writes its fail mark naming its own receipt and queues the item, and leaves the claim (it may be
+another start's); while that released receipt is the newest start and no start it had not read sits
+beside it, the next decision treats the claim as released. A `started` record whose author's permission cannot be read is deleted with the refusal,
+so it never spends the start later.
 
 **Where the job's outside call is refused**, a queued label or a released claim still starts the
 job, and its failed starts add up to `wake-paused` as before. A hand-off then only queues until a

@@ -212,3 +212,22 @@ thread or a reviewer started). Plain CI spends only the first.
   commit that runs reports (C13).
 - **In a repository without the "must be up to date" rule, a pull request is not brought up to date** except
   to clear a conflict GitHub reports; each merge of the base is a full run of every check.
+
+## 7. Records a check compares against (K104)
+
+Some checks compare a file's bytes with a record written beside the code, such as an issue that
+shows the reviewed code and its hash. Such a record is written once, when it is filed.
+
+- **A later change files a new record.** A script builds it from the files themselves (the code
+  block, the hash line, nothing else the check reads), and the check is run on it as filed, before any
+  pull request names it. A record that fails is left; one more may be filed, and a second failure is
+  STOPPED (C14). The record shows code; it never stands in for review: the changed code gets the
+  review its tier needs again, on the new pull request's head. The old record gets one
+  comment that points to the new one and is otherwise left as it is.
+- **The pull request that names the record is replaced, not edited.** A new pull request names the
+  new record; the old one is closed with a pointer. The line naming the record is never edited after
+  the PR opens.
+- **No agent edits the body of a record the check reads**, and no job, bot or other tool makes that
+  edit for one. A refused edit stays refused (C14). A new record is a new act, not a repeat of the
+  edit: the old record and what anyone read on it stay as they were. A refusal on this route (filing,
+  commenting) is its own stop, reported, never retried.

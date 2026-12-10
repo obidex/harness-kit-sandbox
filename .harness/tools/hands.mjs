@@ -12,7 +12,8 @@
 //                                                           the live settings are read back and must match
 //   node .harness/tools/hands.mjs export --repo owner/name  the live settings as a settings file (to enroll)
 //   node .harness/tools/hands.mjs control-check [root]      the control repository's workflows keep the App key on main
-//                                                           and are byte copies of the pinned kit's templates (K053)
+//                                                           and are byte copies of the pinned kit's templates (K053);
+//                                                           its hands-start.json, if any, is a valid list (K105)
 //   node .harness/tools/hands.mjs control-update --root <control> --kit <kit checkout at the target version>
 //                                 [--was <the kit it pins now>]   move the control repository's pin AND its workflow
 //                                                           copies to that kit; prints each path to stage (K053)
@@ -41,6 +42,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateSchema, parseYaml, triggers, plainValueProblems, ghCall, ghClient, ghPages } from './lib.mjs';
 import { body as inboxBody, parse as inboxParse, trusted as inboxTrusted, deliver as inboxDeliver, LABEL as INBOX_LABEL } from './inbox.mjs';
+import { readList as readStartList, LIST as START_LIST } from './start.mjs';
 
 export const SETTINGS_PATH = '.github/harness-settings.json';
 /** True when HANDS_PAUSED names the repository or is `*`. */
@@ -409,8 +411,8 @@ async function keepAutoRepo(repo, open, opts, log) {
     if (!required.has(base)) required.set(base, await requiredOf(repo, base));
     const [cmp, runs, st] = await Promise.all([
       must('GET', `/repos/${repo}/compare/${encodeURIComponent(base)}...${pr.head.sha}`),
-      must('GET', `/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`),
-      must('GET', `/repos/${repo}/commits/${pr.head.sha}/status?per_page=100`),
+      checksRead('GET', `/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`),
+      checksRead('GET', `/repos/${repo}/commits/${pr.head.sha}/status?per_page=100`),
     ]);
     const item = { pr, behind: Number(cmp?.behind_by ?? 0), checks: checksState(runs?.check_runs, st?.statuses, required.get(base)) };
     list.push(item);
@@ -439,6 +441,15 @@ export async function api(method, path, body) {
 const client = ghClient('harness-hands');
 /** One call that must succeed: its data, or it throws. */
 const must = async (method, path, body) => { writable(method, path); return client(method, path, body); };
+// A head's check runs and commit statuses need the App's Checks and Commit statuses read, which the keep
+// workflow asks for in a token of its own (GH_CHECKS_TOKEN), so an App without them never stops the rest.
+const checksClient = ghClient('harness-hands', {
+  token: () => process.env.GH_CHECKS_TOKEN || process.env.GH_TOKEN,
+  hint: (status) => status === 403 ? (process.env.GH_CHECKS_TOKEN
+    ? ' (the hands App cannot read this repository\'s check results: its installation needs "Checks: read" and "Commit statuses: read")'
+    : ' (no GH_CHECKS_TOKEN: the keep workflow could not mint a token that reads check results; the hands App needs "Checks: read" and "Commit statuses: read")') : '',
+});
+const checksRead = async (method, path) => checksClient(method, path);
 
 async function liveState(repo, { interaction = true } = {}) {
   const repository = await must('GET', `/repos/${repo}`);
@@ -517,9 +528,12 @@ async function main() {
     const pin = existsSync(join(root, 'HANDS_KIT_VERSION')) ? readFileSync(join(root, 'HANDS_KIT_VERSION'), 'utf8').trim() : null;
     const copies = pin !== null && pin === readFileSync(join(kitDir, 'VERSION'), 'utf8').trim() && existsSync(join(kitDir, 'templates/hands'));
     if (copies) problems.push(...controlCopyProblems(Object.fromEntries(readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)).map((x) => [x, readFileSync(join(dir, x))])), kit));
+    // the list of workflows hands-start may start, when the repository has one (K105)
+    const started = readStartList(root);
+    problems.push(...started.problems);
     for (const p of problems) console.log(`hands: FAIL ${p}`);
     if (problems.length) process.exit(1);
-    console.log(`hands: ${Object.keys(files).length} control workflows keep the App key on main${copies ? `, and each kit workflow is the pinned kit's template (${pin})` : ''}`);
+    console.log(`hands: ${Object.keys(files).length} control workflows keep the App key on main${copies ? `, and each kit workflow is the pinned kit's template (${pin})` : ''}${started.list ? `; ${START_LIST} lists ${Object.keys(started.list).length} workflow(s)` : ''}`);
     return;
   }
   if (cmd === 'control-update') {
