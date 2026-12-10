@@ -1,10 +1,10 @@
 {
-  "version": "0.91.2",
-  "commit": "05d49d4254f3a64e3735825b3a7cb69728f75633",
+  "version": "0.91.3",
+  "commit": "ae9b7a6359cd4e8bcb9acb25f63fd8e80613a744",
   "source": "https://github.com/obidex/harness-kit",
   "previous": {
-    "version": "0.89.0",
-    "commit": "63b779bd36f14c9f1cb62eb59bcba4b6f1bdd9ef"
+    "version": "0.91.2",
+    "commit": "05d49d4254f3a64e3735825b3a7cb69728f75633"
   },
   "files": {
     ".claude/skills/correct/SKILL.md": "348beacd40cb85f1d8d32e5c243afe3ff8763651176e2b1a4219f916c3396070",
@@ -28,7 +28,7 @@
     ".harness/catalogue/owner-defaults.md": "316d58046704caa3f4d478b6327cde14a34d54da8ff03ab6bd8c3bf2cb6194d6",
     ".harness/catalogue/README.md": "11e09015fe7cfa7685f2c39639235a84523367b89ecbec70d1a34547fd5d80dc",
     ".harness/ci.md": "91c389eeaf8194665a05d9539ef19b2a77d726b95742acdfc6986d5c8f61152d",
-    ".harness/core.md": "2cd5b908bcc4763dd07dd3269ad311f5fdf0711e12ca210f0d7ac9e46b9567d1",
+    ".harness/core.md": "e7f570cc0224c26432fed66dac5cf5d40720860942f0cfc05c0966268e952f73",
     ".harness/decisions.md": "efa6f83df69f04066135e9be022abc672e7e8adb64d60215c98b94571746096b",
     ".harness/hands.md": "ef59e1b842a06b96afcacfb2207a18803fc340a9815657de2c8ea8765c843294",
     ".harness/inbox.md": "7a6ac97b1a5326d5015465cae6da21eb1bd487ffdbcc005cf4d46002edd0f869",
@@ -87,7 +87,7 @@
     ".harness/tools/verify.mjs": "3623ba56daf7764c5350ebef409943ea3d0d30169e6a2640485e55b8922dcf47",
     ".harness/tools/wake.mjs": "148be6eb23f7b79cf031cc0bce2c5d1a258a08455667a82dd200e942a13fdfbb",
     ".harness/usage.md": "8ae26090284beef28fbd98ec2b0f070dde7c084ad16dcbdf8c872a7a6e200f1e",
-    ".harness/VERSION": "7ab8e900256e23fdc69f3e12d12172602de765b1591529341a5630c431d453b6",
+    ".harness/VERSION": "911e2fa714542071280a6ebba2d98670c97bf96891363e5ca3b9e581fc76f8e3",
     ".harness/wake.md": "6ff0fc2a6d8515829de621b5915053e25f11fe802fc5d8cf055c14a73ba0a132"
   }
 }

@@ -44,8 +44,8 @@
   never retry, reword or route around it. Name a missing repo, secret or tool, never mock or swap it,
   and finish the rest. Three failures in a row on one step, or the turn budget → STOPPED with what is
   complete.
-- **C15 No silent stall.** Green unmerged PRs, conflicts and quiet cards are listed regularly; each
-  resumes or STOPS.
+- **C15 Stale work.** Green unmerged PRs, conflicts and quiet cards are listed regularly; each resumes
+  or STOPS.
 
 ## Canon
 
@@ -74,8 +74,8 @@
   a card closes only after its follow-ups are off; one-time items never re-create.
 - **C24 Failure caps.** Three unanswered wakes, three pushes for one failing check, or a repeated failed
   fix → the coordinator takes over or changes approach.
-- **C25 Waits wake themselves.** No turn ends waiting on CI, a review or another thread without one
-  self-reminder (or watcher) at the expected finish. A wake reads the real state, then continues or
+- **C25 Waits wake themselves.** Each wait on CI, a review or another thread sets one self-reminder
+  (or watcher) at the expected finish (C04). A wake reads the real state, then continues or
   sets one more; 3 per wait, then STOPPED with why. Merge decisions read the PR, never another thread's
   message alone.
 - **C29 Long or cut-off threads hand over.** A thread past about 200k tokens of context, or woken after
