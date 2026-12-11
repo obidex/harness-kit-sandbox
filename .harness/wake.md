@@ -58,7 +58,8 @@ each run is short and fresh: it starts on an event, reads the state, acts, write
    (C03's "Only you"). The older headings `NEEDS OWNER`, `NEEDS YOU`, `OWNER WAITS` and `WAITING FOR YOU`
    are not used. Before writing the body, the run checks it:
    `node .harness/tools/state-note.mjs check --file <the new body>` (`STATE-NOTE: OK <n> owner asks`; a
-   `FAIL` line names the line and why). A status page counts only these items
+   `FAIL` line names the line and why; a line that reports a merge with no landing fails too, K107: add
+   `landed.mjs owner/name#N`'s result or "main CI not checked"). A status page counts only these items
    (`state-note.mjs asks` prints them as JSON); every other line of a note is context.
 
 ## Caps, and how everything ends (every timer capped)
