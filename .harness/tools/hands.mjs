@@ -22,7 +22,8 @@
 //                                                           auto-merge does not merge asks its project's coordinator
 //                                                           to merge it, once (K075); in a repository whose settings
 //                                                           file says keep.auto_merge, also its oldest behind
-//                                                           auto-merge PR, one at a time (K098);
+//                                                           auto-merge PR, one at a time (K098), and none while
+//                                                           a kit update PR there goes first (K106);
 //                                                           JSON {watched, updated, asked, kept, opted}
 //
 // Only the control repository's reviewed workflows on its main branch run discover, plan and apply,
@@ -312,6 +313,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** One repository: every open kit update PR of the App's, each behind one updated. */
 async function keepRepo(repo, opts, log, auto = false) {
   let seen = 0, updated = 0, asked = 0, kept = 0;
+  const kits = []; // kit update PRs that may hold the auto-merge queue (K106): { pr, updated }
   const { items: open } = await ghPages(must, `/repos/${repo}/pulls?state=open`, { max: 20 });
   for (const listed of open) {
     if (!watched(keepAction({ ...listed, mergeable_state: 'unknown' }, opts))) continue;
@@ -321,6 +323,7 @@ async function keepRepo(repo, opts, log, auto = false) {
     const action = keepAction(pr, opts);
     if (!watched(action)) continue;
     seen++;
+    if (pr.auto_merge && !mergeWaits(pr) && ['update', 'current', 'wait'].includes(action)) kits.push({ pr, updated: action === 'update' });
     if (action === 'current' && mergeWaits(pr)) {
       const line = await askMerge(repo, pr);
       if (line) { asked++; log(line); } else log(`hands: ${repo}: #${pr.number} (${pr.head.ref}) waits for its coordinator to merge it (asked on an earlier run)`);
@@ -333,7 +336,7 @@ async function keepRepo(repo, opts, log, auto = false) {
     log(`hands: ${repo}: applied update-branch to #${pr.number} (${pr.head.ref}): it was behind ${pr.base.ref}; its checks run again and auto-merge goes on`);
   }
   // after the kit PRs, so a refused auto-merge update never holds a kit update back
-  if (auto) { const a = await keepAutoRepo(repo, open, opts, log); seen += a.seen; kept += a.updated; }
+  if (auto) { const a = await keepAutoRepo(repo, open, opts, log, kits); seen += a.seen; kept += a.updated; }
   return { seen, updated, asked, kept };
 }
 
@@ -398,11 +401,43 @@ async function requiredOf(repo, branch) {
   }
   return [...out];
 }
-/** One opted-in repository: its auto-merge PRs, at most one brought up to date. */
-async function keepAutoRepo(repo, open, opts, log) {
+/**
+ * Kit first (K106): in an opted-in repository a kit update PR with auto-merge on goes before every other
+ * auto-merge PR. Each `{ pr, updated, checks }`: a kit PR updated this run holds the queue (its checks start
+ * again); otherwise K098's rule for the one in flight: it holds while GitHub is still working out its state or
+ * its required checks run, or once they passed while nothing else holds it (clean, unstable, has_hooks: auto-merge
+ * merges it now). A red kit PR, or a green one something else holds (a review), never stops the others. Returns
+ * the holding PR or null.
+ */
+export function kitHold(kits = []) {
+  const moving = (x) => {
+    if (x.updated) return true;
+    if (x.checks === 'red') return false;
+    const st = x.pr.mergeable_state;
+    if (st === undefined || st === null || st === 'unknown' || x.checks === 'pending') return true;
+    return ['clean', 'unstable', 'has_hooks'].includes(st);
+  };
+  const k = kits.find(moving);
+  return k ? k.pr : null;
+}
+/** One opted-in repository: its auto-merge PRs, at most one brought up to date; none while a kit update PR goes first. */
+async function keepAutoRepo(repo, open, opts, log, kits = []) {
   const listed = open.filter(autoCandidate).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   if (!listed.length) return { seen: 0, updated: 0 };
   const required = new Map(), list = [];
+  for (const k of kits) {
+    if (k.updated) continue;
+    const base = k.pr.base.ref;
+    if (!required.has(base)) required.set(base, await requiredOf(repo, base));
+    const [runs, st] = await Promise.all([
+      checksRead('GET', `/repos/${repo}/commits/${k.pr.head.sha}/check-runs?per_page=100`),
+      checksRead('GET', `/repos/${repo}/commits/${k.pr.head.sha}/status?per_page=100`),
+    ]);
+    k.checks = checksState(runs?.check_runs, st?.statuses, required.get(base));
+    if (k.checks === 'red') log(`hands: ${repo}: kit update #${k.pr.number} (${k.pr.head.ref}) has a failed required check; the auto-merge PRs are not held for it`);
+  }
+  const hold = kitHold(kits);
+  if (hold) { log(`hands: ${repo}: kit update #${hold.number} (${hold.head.ref}) goes first (K106); the ${listed.length} other auto-merge PR(s) wait for it to merge`); return { seen: listed.length, updated: 0 }; }
   for (const l of listed) {
     let pr = await must('GET', `/repos/${repo}/pulls/${l.number}`);
     for (let i = 0; i < 4 && (pr.mergeable_state === undefined || pr.mergeable_state === null || pr.mergeable_state === 'unknown'); i++) { await sleep(opts.retryMs ?? 3000); pr = await must('GET', `/repos/${repo}/pulls/${l.number}`); }
