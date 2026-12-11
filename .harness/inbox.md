@@ -11,7 +11,8 @@ Source, Outcome, Responsible coordinator, Covered by, State (`queued`, `working`
 `done`) and Evidence. Only `inbox.mjs` edits them. The ID is stable, so a redelivered request finds
 the existing issue and files nothing. `done` closes the issue with its evidence; replies and
 progress are comments on it. The thread that answers a request closes it in the same step as its
-DONE line (K071): `state --to done`, also for an issue with no inbox-id;
+DONE line (K071): `state --to done`, also for an issue with no inbox-id; a note that reports a merge says what
+it landed as (`landed.mjs owner/name#N`) or "main CI not checked", else it is refused (K107);
 one left open after DONE is a papercut (C28), and `metrics.mjs` counts it as answered, not closed.
 
 **Every open request says its state in its own State line (K076).** A project's health page reads only

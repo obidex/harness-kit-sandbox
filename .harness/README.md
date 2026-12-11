@@ -20,6 +20,7 @@ Installed in each project as a pinned copy (K001). Layers, not systems:
 | Decisions, one file each: the closed log, `decisions/<ID>.md`, what two threads do with one number, the check (C17, K052) | `decisions.md`, `tools/decisions.mjs` | Lookup; tool run, never loaded |
 | Standing approvals: the one text every project copies into its project instructions, with its fill-ins and how it stays in step | `standing-approvals.md` | Lookup |
 | One-time permission line: how a thread offers the owner one permission line so a blocked step stops coming back to him, and the shape of a project's list of lines (A24) | `permission-line.md` | Lookup |
+| Merged is not landed (C13, K107): a merged PR's own merge commit read on the default branch, GREEN, RED, RUNNING, NONE; and the check that a done note or state note reporting a merge says what it landed as | `tools/landed.mjs` | Run, never loaded |
 | Cross-project requests: the issue shape, pickup wiring, setup, cost | `inbox.md`, `tools/inbox.mjs`, `templates/workflows/harness-inbox.yml` | Lookup |
 | Alerts: the one Telegram group, its rules, each sender's wiring, cost (O10) | `alerts.md`, `tools/notify.mjs` | Lookup |
 | Control panel: the channel-free core, its buttons, /status, decisions, the log; adapters: file, Telegram (K025) | `tools/panel.mjs` | Run, never loaded |
