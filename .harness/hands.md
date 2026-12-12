@@ -122,6 +122,15 @@ through the App (`update-branch`, pinned to the head it saw), and the App's push
 alone, and never holding the queue: a draft, a fork's PR, a Dependabot PR (its own bot rebases it, and an
 update spoils that), a kit update PR (kept as above), a conflicted one and one whose required checks failed
 (the base branch's required contexts; every check when none is required). The strict up-to-date rule stays.
+
+**Failed only because it was behind (K109).** A project whose checks fail a branch for being behind (a gate that
+skips the build on a stale head) would leave every PR whose checks ran while it was behind red, and so never kept
+again. A red PR that is behind is read as stale when every failed required check began after its base gained a
+commit the PR lacks (one more read, only for such a PR): it is kept like a green one, oldest first. A check that
+failed on a head that was current at the time stays a real failure, its owner's to fix, so no PR is updated over and
+over for a real failure: once updated, a new failure on the current head holds it. The base's commit times stand for when it moved only
+under squash or rebase merges (the audit's squash-only rule); with merge commits a real failure can read as stale once
+per such merge, and a base more than 250 commits ahead is never read as stale.
 `HANDS_PAUSED` leaves a repository's PRs alone too. A head's check results are read with a token of their own
 (`Checks: read` and `Commit statuses: read` on the App; the step may fail alone), so an App installation without
 them fails only this part, with a line naming both permissions, and kit update PRs are kept as before.
@@ -139,7 +148,13 @@ session that lands a repository's opt-in turns it on once: `PUT .../actions/work
 control repository, then a dispatch; a project opts in only once it pins this kit or later, since an older tool
 refuses the key); a dispatch with the input `repo`
 (owner/name) keeps that repository at once, which a project's merge keeper or a session sends after a merge
-so the next PR moves within minutes. A run for one repository never turns the workflow off. A routine
+so the next PR moves within minutes. **The schedule is not the clock (K109).** GitHub ran the hourly schedule
+of the control repository's jobs only once or twice a day for weeks (measured 26 Nov to 12 Dec 2026), and a
+product's own GITHUB_TOKEN cannot start a workflow in another repository, so a keeper that waited on it held every
+green PR for hours. The clock is a host's: a machine that already holds a login allowed to start the control
+repository's workflows (it needs no new key) reads each opted-in repository's default branch every few minutes and,
+when it moved and an auto-merge PR is open, dispatches `hands-keep` with `repo` for it, and once an hour while
+any is open; the schedule stays as the backstop. A run for one repository never turns the workflow off. A routine
 auto-merge update is a line in the job's log, not a report of its own; a refused one fails the run.
 
 ## Starting a listed workflow as the App (K105)

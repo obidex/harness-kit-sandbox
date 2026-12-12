@@ -377,7 +377,7 @@ async function keepRepo(repo, opts, log, auto = false) {
 // A repository whose settings file says `keep: { auto_merge: true }` has its other auto-merge PRs kept too.
 // Under the strict rule every merge sends the rest "behind", and each update reruns the checks, so they go
 // one at a time: while one PR is up to date with its checks running (or about to merge), the others wait; then
-// the oldest behind one whose required checks did not fail is updated. A conflicted or red PR is its owner's
+// the oldest behind one whose required checks did not fail (or failed only while it was already behind, K109) is updated. A conflicted or red PR is its owner's
 // to fix; a Dependabot PR is never updated (its own bot rebases it, and an update spoils that).
 /** Is this open PR one keep may bring up to date in an opted-in repository? */
 export function autoCandidate(pr) {
@@ -409,14 +409,39 @@ export function checksState(runs = [], statuses = [], required = []) {
   return all.includes('red') ? 'red' : all.includes('pending') ? 'pending' : 'green';
 }
 /**
+ * A red head that was already behind when it failed (K109): every failed required check began after the base
+ * gained a commit the head lacks (`moved`: the committer times of those commits). A project whose checks fail a
+ * branch for being behind (the website's W485) then reads as stale, not failed, so keep updates it once; a check
+ * that failed on a head that was current at the time stays red and is its owner's to fix, so no PR is updated
+ * again and again for a real failure. With nothing failed, or no time to compare, it is not stale.
+ */
+export function staleRed(runs = [], statuses = [], required = [], moved = []) {
+  const first = Math.min(...moved.map((d) => Date.parse(d)).filter((t) => Number.isFinite(t)));
+  if (!Number.isFinite(first)) return false;
+  const latest = new Map();
+  for (const r of runs) { const was = latest.get(r.name); if (!was || Number(r.id) > Number(was.id)) latest.set(r.name, r); }
+  const st = new Map();
+  for (const x of statuses) if (!st.has(x.context)) st.set(x.context, x);
+  const names = required.length ? required : [...new Set([...latest.keys(), ...st.keys()])];
+  const began = [];
+  for (const name of names) {
+    const r = latest.get(name);
+    if (r) { if (r.status === 'completed' && !GOOD.has(r.conclusion)) began.push(Date.parse(r.started_at || r.completed_at || '')); continue; }
+    const s = st.get(name);
+    if (s && s.state !== 'success' && s.state !== 'pending') began.push(Date.parse(s.created_at || s.updated_at || ''));
+  }
+  return began.length > 0 && began.every((t) => Number.isFinite(t) && t >= first);
+}
+/**
  * What to do in one opted-in repository, from its candidates oldest first, each `{ pr, behind, checks }`
- * (`behind`: commits its base has that it lacks; `checks`: checksState of its head). Returns
+ * (`behind`: commits its base has that it lacks; `checks`: checksState of its head; `stale`: a red head that
+ * was already behind when it failed, staleRed, which counts as behind and not red). Returns
  * `{ action: 'wait', pr }` while one is up to date and its checks run, or passed with nothing else holding it
  * (auto-merge is about to merge it), `{ action: 'update', pr }` for the oldest behind one that is not conflicted or red, or
  * `{ action: 'none' }`.
  */
 export function autoPick(list) {
-  const live = list.filter((x) => x.pr.mergeable_state !== 'dirty' && x.checks !== 'red');
+  const live = list.filter((x) => x.pr.mergeable_state !== 'dirty' && (x.checks !== 'red' || (x.stale && x.behind > 0)));
   // up to date and moving: its checks run, or they passed and nothing else holds it, so auto-merge merges it now
   const busy = live.find((x) => x.behind === 0 && (x.checks === 'pending' || ['clean', 'unstable', 'has_hooks'].includes(x.pr.mergeable_state)));
   if (busy) return { action: 'wait', pr: busy.pr };
@@ -483,8 +508,16 @@ async function keepAutoRepo(repo, open, opts, log, kits = []) {
       checksRead('GET', `/repos/${repo}/commits/${pr.head.sha}/status?per_page=100`),
     ]);
     const item = { pr, behind: Number(cmp?.behind_by ?? 0), checks: checksState(runs?.check_runs, st?.statuses, required.get(base)) };
+    if (item.checks === 'red' && item.behind > 0 && pr.mergeable_state !== 'dirty') {
+      // K109: when did the base gain the commits this head lacks? (one more read, only for a red, behind PR)
+      const back = await api('GET', `/repos/${repo}/compare/${pr.head.sha}...${encodeURIComponent(base)}`);
+      if (back.status !== 200) log(`hands: ${repo}: could not read when ${base} moved past auto-merge #${pr.number} (compare answered ${back.status}); its failed check counts as failed`);
+      const moved = back.status === 200 ? (back.data?.commits || []).map((c) => c?.commit?.committer?.date) : [];
+      item.stale = staleRed(runs?.check_runs, st?.statuses, required.get(base), moved);
+    }
     list.push(item);
     if (pr.mergeable_state === 'dirty') log(`hands: ${repo}: auto-merge #${pr.number} (${pr.head.ref}) is conflicted; its owner resolves it`);
+    else if (item.stale) log(`hands: ${repo}: auto-merge #${pr.number} (${pr.head.ref}) failed a required check while already behind ${base}; read as stale, not failed (K109)`);
     else if (item.checks === 'red') log(`hands: ${repo}: auto-merge #${pr.number} (${pr.head.ref}) has a failed required check; left alone`);
   }
   const pick = autoPick(list);
