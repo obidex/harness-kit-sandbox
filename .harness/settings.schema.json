@@ -67,6 +67,19 @@
         }
       }
     },
+    "environments": {
+      "description": "GitHub environments whose deployment branches this file sets (K108): each named environment exists, and only the branches it lists may use it, so a secret kept in it reaches no job of another branch or a pull request. Branch policies the entry does not list are deleted. Reviewers, wait timers and the environment's secrets are left as they are: no agent sets a secret (O04).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "branches"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" },
+          "branches": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9._/-]{1,200}$" } }
+        }
+      }
+    },
     "interaction_limits": {
       "description": "Who may comment, open issues and open pull requests (K030), as PUT /repos/{owner}/{repo}/interaction-limits takes it. GitHub lifts a limit when it expires (six months at most), so the drift check applies it again once fewer than renew_days days (default 30) are left.",
       "type": "object",

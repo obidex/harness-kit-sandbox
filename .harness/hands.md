@@ -35,6 +35,14 @@ the ruleset source or owner organization", and a refused write stops the rest of
 apply (the writes after it wait for the next one). An apply that fails is an alert for that
 repository alone; only its own green apply, or a check that finds it matching its file, closes it (K062).
 
+## Environments (K108)
+
+A file may name GitHub environments: `"environments": [{ "name": "main-secrets", "branches": ["main"] }]`.
+Each one then exists, deploys from selected branches only, and holds exactly the branch policies it lists:
+a policy added by hand is drift, removed by the next apply. A secret kept in such an environment reaches only
+jobs that name it and run on a listed branch, never a pull request's or another branch's. The file never names
+secrets: their values go in by the owner's own hand (O04). Reviewers and wait timers are left as they are.
+
 ## Emergency: pause, repair, agree, resume
 
 Use this when the file is wrong and a live setting must change before a PR can merge (for example
