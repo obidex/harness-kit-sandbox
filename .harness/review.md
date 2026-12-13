@@ -312,12 +312,20 @@ template into `.github/workflows/agent-sweep.yml` by an ordinary reviewed change
   agent's step holds no GitHub token; `prepare` and `file` write the issues.
 - **Settings.** `.github/agent-sweep.json`: `until` and `command` (the switch, as K055), the four
   identifiers (`federation_rule`, `organization`, `service_account`, `workspace`; not secrets), and
-  optionally `usd`, which may only lower the cap. Anything unexpected is off.
-- **Money.** $30 for every run of the trial and $15 a run, in code. Before a run starts its budget plus
+  optionally `usd` (the cap, up to $100; K110) and `brief` (the project's own words for every lane's
+  prompt, at most 2,000 characters, no `@`, which Claude Code would read as a file past the guard: what
+  to leave out, how to propose). Anything unexpected is off.
+- **Lanes (K110).** The `focus` input names up to six lenses, one lane each, run side by side in the one
+  job: `bugs` (the module sweep above, one module's limits) or an audit of one aspect over the area named,
+  which may be the whole application (name its top folders, such as `src,supabase`): `security`, `flows`, `i18n-seo`, `accessibility`, `performance`,
+  `resilience`, `privacy`, `abuse`, `delivery`, `additions`. Names are fixed in code; an audit lane's prompt
+  names its aspect and the area's folders, not every file. `additions` proposes what leading products of the
+  kind offer, each with what it needs and costs (kind `addition`).
+- **Money.** $30 for every run of the trial (or `usd`, at most $100) and $15 a lane, in code. Before a run starts its budget plus
   $3 (the one call that may pass the SDK's budget) is written in the record issue ("Agent sweep trial:
   the record"); it counts until the run's own cost replaces it, and a run that dies keeps it counted. A
   run stopped before its first question records $0. Closing the record opens no new money.
-- **Output.** One issue per run: findings graded blocker, major or minor, each marked reproduced or
+- **Output.** One issue per lane: findings graded blocker, major or minor, each marked reproduced or
   suspected; the coordinator sorts them (FIXED, TRACKED or DISMISSED). Private repositories only.
 
 ## Reading a result

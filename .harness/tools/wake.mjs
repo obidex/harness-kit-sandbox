@@ -34,10 +34,13 @@
 //                                         the fire_trigger call after a START failed (same --issue, within
 //                                         30 minutes of that START): releases the claim,
 //                                         marks the start failed and leaves the `wake` label on the issue
-//   node .harness/tools/wake.mjs ended --repo owner/name
+//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>]
 //                                         the run's last step (K100): posts "Run ended" on the STATE issue;
 //                                         the job (issue_comment) then releases the claim itself and starts
-//                                         the next queued wake. For a run whose own label removal is refused
+//                                         the next queued wake. For a run whose own label removal is refused.
+//                                         K111: the wake that started this run is spent: the job takes
+//                                         `wake` off that issue unless it was set again after the start, or
+//                                         --keep names it (the run asks for one more run on the same issue)
 //                                           WAKE-END: OK …       recorded;  WAKE-END: REFUSED …  not recorded
 //
 // The contract (.harness/wake.md):
@@ -99,6 +102,8 @@ export const STUCK_STOP = 3;         // backstop runs in a row for the same work
 export const CHAIN_STOP = 8;         // hand-off runs in a row with no outside wake between, then pause
 export const USED_MARK = '<!-- wake-start-used -->';   // K057: the run's own "started" comment; it spends the job's receipt
 export const ENDED_MARK = '<!-- wake-run-ended -->';   // K100: the run's own "ended" comment; it releases the claim of every start before it
+export const KEEP_MARK = '<!-- wake-keep ';            // K111: + JSON array of issue numbers + ' -->', inside a "Run ended": those wakes are not spent
+export const SPENT_MARK = '<!-- wake-spent -->';       // K111: the job's note on an issue whose wake a run spent
 export const START_WINDOW_MIN = 15;  // K057: a label-started run works only within this long of the job's receipt
 export const LEDGER_DAYS = 30;       // how far back the receipts are read
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -182,7 +187,9 @@ export const chainLength = (fires) => {
  *  in: { event, label, issue: { number, open, labels, isState } | null, claim, paused, backstopOff,
  *        ledger, queue: [n] (issues stopped for good left out), work: [items], now, cap }
  *  out: { act: fire|release|empty|stuck|pause|stop-item|capped|none, why, target, via, sig, items, clearClaim, last, n } */
-export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false, ended = false }) {
+export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false, ended = false, spent = null }) {
+  // K111: a wake the run that just ended spent (spentWake) is no queued wake: it never starts that run again
+  if ((event === 'ended' || event === 'unlabeled') && spent != null) queue = queue.filter((n) => n !== spent);
   const fires = led.filter((e) => e.kind === 'fire');
   const lastFire = fires.at(-1);
   const recent = fires.filter((e) => now - e.at < DAY);
@@ -266,6 +273,39 @@ export function runEnded({ ledger: led = [], comments = [], writers = new Set() 
   const last = led.filter((e) => e.kind === 'fire').at(-1);
   if (!last) return false;
   return comments.some((c) => writer(c, writers) && String(c.body || '').startsWith(ENDED_MARK) && Date.parse(c.created_at) > last.at);
+}
+
+/** K111: the issues the run that ended asked to keep woken: the KEEP_MARK lines of its "Run ended" comments (an
+ *  account that may write, after the newest start). Pure. */
+export function keptBy({ ledger: led = [], comments = [], writers = new Set() }) {
+  const last = led.filter((e) => e.kind === 'fire').at(-1);
+  if (!last) return [];
+  const out = new Set();
+  for (const c of comments) {
+    const b = String(c.body || '');
+    if (!writer(c, writers) || !b.startsWith(ENDED_MARK) || !(Date.parse(c.created_at) > last.at)) continue;
+    const m = b.match(/<!-- wake-keep (\[[^\]]*\]) -->/);
+    try { for (const n of (m ? JSON.parse(m[1]) : [])) if (Number.isInteger(n)) out.add(n); } catch { /* a damaged keep keeps nothing */ }
+  }
+  return [...out];
+}
+
+/** K111: the wake a run spent. The newest start was for issue N (by a label, the queue, a hand-off or by hand); that
+ *  run has ended; N still carries `wake` (it is in `queue`); the newest `wake` label on N was set before that start's
+ *  receipt (`wokenAt`, ms); and the run did not keep it (`kept`). Then N's wake started its run and is used up: left
+ *  on, the end of every run would start the same run again (a run that waits on other work, seen 13 Dec 2026).
+ *  Returns N, or null. A label time that could not be read (null) spends nothing: the chain stop still holds. Pure. */
+export function spentWake({ ledger: led = [], queue = [], wokenAt = null, kept = [], unanswered = false, ended = false, now = Date.now() }) {
+  const fires = led.filter((e) => e.kind === 'fire'), last = fires.at(-1);
+  if (!last || !Number.isInteger(last.issue) || !queue.includes(last.issue) || kept.includes(last.issue)) return null;
+  // only a start a run took is spent: not one marked failed or released (a failed fire, `handoff --failed`), not a
+  // label start no run took (K095), not a job receipt that backed off from a hand-off (K064), and not a run that
+  // died (its claim past CLAIM_TTL_H, removed by hand) unless it said it ended
+  if (led.some((e) => e.kind === 'fail' && (e.at >= last.at || (last.id != null && e.released === last.id)))) return null;
+  if (unanswered || (last.via !== 'handoff' && fires.some((h) => jobBacksOff(h, last, led)))) return null;
+  if (!ended && now - last.at > CLAIM_TTL_H * HOUR) return null;
+  if (!Number.isFinite(wokenAt) || !(wokenAt < last.at)) return null;   // unread, or set again since the start: a new wake
+  return last.issue;
 }
 
 /** K057: does this project start its run by the claim label alone (no /fire call)? Only that one word. */
@@ -391,7 +431,16 @@ async function receipts(repo, now = Date.now()) { return ledgerOf(repo, await re
 async function receiptsWithStart(repo, now = Date.now()) {
   const comments = await recentComments(repo, now), writers = await writersOf(repo, comments);
   const led = ledger(comments, { writers });
-  return { led, unanswered: startUnanswered({ ledger: led, comments, writers, now }), ended: runEnded({ ledger: led, comments, writers }) };
+  return { led, unanswered: startUnanswered({ ledger: led, comments, writers, now }), ended: runEnded({ ledger: led, comments, writers }), kept: keptBy({ ledger: led, comments, writers }) };
+}
+/** K111: when the newest `wake` label was set on this issue (ms), from its events; null when unread. */
+async function wokenAt(repo, n) {
+  try {
+    const { items, cut } = await ghPages(gh, `/repos/${repo}/issues/${n}/events`, { max: 10 });
+    if (cut) return null;   // the newest events were not read: a label set again may be among them
+    const t = items.filter((e) => e?.event === 'labeled' && e?.label?.name === WAKE).map((e) => Date.parse(e.created_at)).filter(Number.isFinite);
+    return t.length ? Math.max(...t) : null;
+  } catch { return null; }
 }
 async function recentComments(repo, now = Date.now()) {
   const since = new Date(now - LEDGER_DAYS * DAY).toISOString();
@@ -435,7 +484,7 @@ export const MOVABLE = (w) => w.kind !== 'draft';
 /** Everything one decision reads. The claim is the label on any open issue, not only on STATE. */
 async function read(repo, { issue, event }) {
   const st = await stateIssue(repo, { open: true });
-  const { led, unanswered, ended } = await receiptsWithStart(repo);
+  const { led, unanswered, ended, kept } = await receiptsWithStart(repo);
   const queue = (await pages(`/repos/${repo}/issues?state=open&labels=${WAKE}&sort=created&direction=asc`))
     .filter((i) => i.number !== st.number && !names(i).includes(STOPPED)).map((i) => i.number);
   const labelled = async (l) => (await pages(`/repos/${repo}/issues?state=open&labels=${l}`)).map((i) => i.number);
@@ -451,7 +500,7 @@ async function read(repo, { issue, event }) {
     try { work = (await (await import('./stale.mjs')).scan(repo)).filter((w) => MOVABLE(w) && !stopped.has(w.number) && w.number !== st.number); }
     catch (e) { console.log(`wake: the stale scan failed (${e.message.slice(0, 120)}); counted as no stale work`); }
   }
-  return { st, led, unanswered, ended, queue, it, work, claimed, claim: claimed.length > 0, pausedOn, restingOn, paused: pausedOn.length > 0, backstopOff: restingOn.length > 0 };
+  return { st, led, unanswered, ended, kept, queue, it, work, claimed, claim: claimed.length > 0, pausedOn, restingOn, paused: pausedOn.length > 0, backstopOff: restingOn.length > 0 };
 }
 
 async function fire(url, token, text) {
@@ -478,7 +527,17 @@ async function runFire(repo, { event, issue, label }) {
   if (!byLabel && !fireUrlOk(url)) throw new Error('WAKE_ROUTINE_URL is not a scheduled task\'s /fire URL (.harness/wake.md "Setup")');
   if (!byLabel && !token) throw new Error('the WAKE_ROUTINE_TOKEN secret is missing (.harness/wake.md "Setup")');
   const s = await read(repo, { issue, event });
-  const d = decide({ event, label, issue: s.it, claim: s.claim, paused: s.paused, backstopOff: s.backstopOff, ledger: s.led, queue: s.queue, work: s.work, now: Date.now(), cap: capFrom(process.env.WAKE_DAILY_CAP), unanswered: s.unanswered, ended: s.ended });
+  // K111: a run ended (it removed its claim, or said "Run ended"): the wake that started it is spent
+  const over = (event === 'unlabeled' && label === CLAIM && !s.claim) || (event === 'ended' && s.ended);
+  const lastIssue = s.led.filter((e) => e.kind === 'fire').at(-1)?.issue;
+  const spent = over && Number.isInteger(lastIssue) && s.queue.includes(lastIssue)
+    ? spentWake({ ledger: s.led, queue: s.queue, wokenAt: await wokenAt(repo, lastIssue), kept: s.kept, unanswered: s.unanswered, ended: s.ended }) : null;
+  if (spent != null) {
+    const off = await gh('DELETE', `/repos/${repo}/issues/${spent}/labels/${WAKE}`).then(() => true, () => false);
+    console.log(`wake: #${spent}'s wake was spent by the run that ended (K111)${off ? '; label taken off' : '; the label could not be taken off'}`);
+    if (off) await comment(repo, spent, `${SPENT_MARK}\nThe coordinator run this \`${WAKE}\` started has ended, so the label is off (K111). Set \`${WAKE}\` again when this needs another run.`).catch(() => {});
+  }
+  const d = decide({ event, label, issue: s.it, claim: s.claim, paused: s.paused, backstopOff: s.backstopOff, ledger: s.led, queue: s.queue, work: s.work, now: Date.now(), cap: capFrom(process.env.WAKE_DAILY_CAP), unanswered: s.unanswered, ended: s.ended, spent });
   console.log(`wake: ${d.act}: ${d.why}`);
   const addLabel = (n, l) => gh('POST', `/repos/${repo}/issues/${n}/labels`, { labels: [l] });
   if (d.act === 'empty') {
@@ -831,8 +890,10 @@ async function main() {
     const st = await handoffState(repo);
     const refuse = (why) => { console.log(`WAKE-END: REFUSED — ${why}`); process.exitCode = 4; };
     if (!st) return refuse('there is no open STATE issue');
+    const keep = argv.includes('--keep') ? String(opt('--keep') ?? '').split(',').map((x) => Number(x.trim())) : [];
+    if (keep.some((n) => !Number.isInteger(n) || n < 1)) return refuse('--keep takes issue numbers (12 or 12,15)');
     let mine;
-    try { mine = await gh('POST', `/repos/${repo}/issues/${st.number}/comments`, { body: `${ENDED_MARK}\nRun ended.` }); }
+    try { mine = await gh('POST', `/repos/${repo}/issues/${st.number}/comments`, { body: `${ENDED_MARK}\nRun ended.${keep.length ? `\n${KEEP_MARK}${JSON.stringify(keep)} -->\nKept woken: ${keep.map((n) => `#${n}`).join(' ')}.` : ''}` }); }
     catch (e) { return refuse(`the end could not be recorded on #${st.number} (${String(e.message).slice(0, 120)})`); }
     let counts = false;
     try { counts = !!mine?.id && writer(mine, await writersOf(repo, [mine])); } catch { /* unread: not a record that counts */ }
