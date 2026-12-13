@@ -26,6 +26,12 @@ each run is short and fresh: it starts on an event, reads the state, acts, write
    event: if any issue still carries `wake`, the job starts the next run, taking the first one that
    is under its caps. So is the run's "Run ended" comment (`wake.mjs ended`, K100), after which the job
    removes the claim itself. A claim older than 6 hours is a run that died; the next decision clears it.
+   **A run spends its wake (K111).** When a run ends, the job takes `wake` off the issue that started it,
+   with one note there, unless the label was set again after the start or the run ended with
+   `wake.mjs ended --keep <n>`. A start that never ran (a failed or released start, a label start no run took,
+   a run that died without "Run ended") spends nothing. Setting a label already on gives no event: to wake an
+   issue again, remove `wake` and set it. So a run that finds its issue waiting on other work simply ends: the next
+   run is never started for the same thing (seen 13 Dec 2026: eight such runs in a row paused a project).
 4. **The receipt.** Before firing, the job posts a receipt comment on the STATE issue, which is what
    the caps count, so no run ever starts uncounted. Then it fires the project's scheduled task
    (`/fire`, below) and posts the session link on the STATE issue and on the woken issue. A fire that
@@ -200,7 +206,9 @@ The scheduled task's saved prompt says this. Each run:
 2. Works the queue under the project's rules (`core.md`, the rulebook). When `papercut.mjs due`
    prints `PAPERCUTS: DUE`, the run posts the weekly digest and files cards for the top three
    groups (`papercuts.md`, C28). It removes `wake` from each
-   issue it has handled. It may set `wake` on an issue to hand work to the next run. That counts
+   issue it has handled; the job takes the one that started the run off when the run ends (K111), unless
+   the run keeps it (`wake.mjs ended --keep <n>`, only for an issue that needs another run now, never one
+   that waits on other work). It may set `wake` on an issue to hand work to the next run. That counts
    against the same caps.
 3. Writes the STATE issue body: what changed, what is open, the next action and who owns it, and
    the models its threads used (§6).
