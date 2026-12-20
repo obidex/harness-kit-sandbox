@@ -6,11 +6,11 @@
 # none of its failed jobs is a required check, and no required check on the pull request's head has failed, its
 # failed jobs run once more before anyone is told: a GitHub hiccup (one 502 on one read) clears by itself. A
 # second failure stays red, as it should; a required check's failure is never re-run here. rounds (K086,
-# .harness/tools/rounds.mjs): on every failed attempt, the pushes in a row on which the same check failed; at
-# three, hand over (gate `rounds`, observe by default).
+# K115, .harness/tools/rounds.mjs): on every failed attempt, the pushes in a row on which the same check failed;
+# at three, ask for a rethink; at six, hand over (gate `rounds`, observe by default).
 # The pull request is data: this runs from the default branch (workflow_run), checks out only the default
 # branch's .harness/tools, never the pull request. rerun's only write is GitHub's re-run of that run; rounds
-# writes only in enforce (one hand-over comment and the label `wake`). A fork's run and a run that did not fail
+# writes only in enforce (a rethink comment at three; a hand-over comment and the label `wake` at six). A fork's run and a run that did not fail
 # start no job; a second attempt starts only rounds.
 # Cost (O13): nothing for a run that did not fail (no job starts); up to two short jobs per failed run, on the
 # self-hosted CHORE_RUNNER or RUNNER where one is set, else about one GitHub-hosted minute each.
@@ -60,10 +60,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .harness/tools/rerun.mjs
 
-  # Three fix rounds, then stop and hand over (K086, core C24; .harness/tools/rounds.mjs). On every failed
-  # attempt of a pull request's run (the first or the re-run), it counts the pushes on which the same check
-  # failed in a row; at three, the gate `rounds` (the base profile's `gates`, observe by default) warns that it
-  # would hand over, or, in enforce, writes one hand-over comment and sets `wake` for the project's coordinator.
+  # Three fix rounds, then rethink; three more, then hand over (K086, K115, core C24; .harness/tools/rounds.mjs).
+  # On every failed attempt of a pull request's run (the first or the re-run), it counts the pushes on which the
+  # same check failed in a row; the gate `rounds` (the base profile's `gates`, observe by default) warns what it
+  # would write, or, in enforce, writes at three one rethink comment (the builder writes its new approach and
+  # carries on) and at six one hand-over comment, setting `wake` for the project's coordinator.
   # It re-runs nothing. Cost: one short job per failed run, on the chore lane.
   rounds:
     name: harness-rounds
@@ -89,7 +90,7 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Three fix rounds, then hand over
+      - name: Three fix rounds, then rethink; three more, then hand over
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .harness/tools/rounds.mjs

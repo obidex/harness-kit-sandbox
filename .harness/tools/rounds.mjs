@@ -1,26 +1,27 @@
 #!/usr/bin/env node
-// rounds — three fix rounds, then stop and hand over (K086, core C24; roadmap#244 stage 3). No dependencies.
+// rounds — three fix rounds, then rethink; three more, then hand over (K086, K115, core C24). No dependencies.
 //
 //   node .harness/tools/rounds.mjs     in Actions (harness-rerun.yml, job harness-rounds), on the workflow_run
 //                                      event of a finished pull-request workflow that failed (any attempt)
 //
 // A round is one head of the pull request: a push. For each job that failed in this run, it counts the
-// pull request's commits on which that same check's newest run failed. At three, the builder stops: the
-// pull request is handed to the project's coordinator, and, if its coordinator cannot clear it in its own
-// three rounds, to Platform by an inbox card. A fourth try by the same hands is the loop this stops. The heads
-// are read from the branch's pull-request runs, so a force-push hides no round; a pass in between, or the newest
-// push still running, holds the hand-over.
+// pull request's commits on which that same check's newest run failed. At three, the builder stops looping:
+// it writes on the pull request why the tries failed and its new approach, and carries on with that approach
+// (K115); it never cuts the work it was given. At six with no pass between, the pull request is handed to the
+// project's coordinator, and, if its coordinator cannot clear it in its own three rounds, to Platform by an
+// inbox card. The heads are read from the branch's pull-request runs, so a force-push or a rebase hides no
+// round; a pass in between, or the newest push still running, holds both.
 //
 // The gate is `rounds` in the base branch's profile `gates` (K084): off, observe (the default: a warning and
-// a job-summary line saying it would hand over) or enforce (one hand-over comment on the pull request, once
-// per check, and the label `wake`, which the project's next coordinator run picks up (harness-wake; a label set
-// by GITHUB_TOKEN starts no workflow at once). It never
+// a job-summary line saying what it would write) or enforce (at three, one rethink comment on the pull request,
+// once per check; at six, one hand-over comment, once per check, and the label `wake`, which the project's next
+// coordinator run picks up (harness-wake; a label set by GITHUB_TOKEN starts no workflow at once). It never
 // re-runs anything: harness-rerun's one re-run of a non-required check is unchanged, and a check that passes
 // on that re-run with no change is a flake: root cause it, or delete the test with the reason written (C08).
 //
 // Safe on untrusted input: the event and the pull request are data; nothing of the pull request is checked
 // out or run. Reads: the base profile (contents API, default branch), the pull request, the branch's runs and
-// each head's check runs, its comments. Writes, in enforce only: one comment and one label.
+// each head's check runs, its comments. Writes, in enforce only: a comment per step, and one label at hand-over.
 
 import { readFileSync, appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -28,11 +29,15 @@ import { ghClient, ghPages } from './lib.mjs';
 import { FAILED } from './rerun.mjs';
 
 export const ROUNDS = 3;
+/** Rounds in a row before the hand-over: the first approach's three and the rethought approach's three (K115). */
+export const HANDOVER = 2 * ROUNDS;
 const MODES = ['off', 'observe', 'enforce'];
 export const roundsMode = (profile) => (MODES.includes(profile?.gates?.rounds) ? profile.gates.rounds : 'observe');
 /** A check name from the pull request's own workflow, safe for one log line (no control characters, no `::`). */
 export const plain = (name) => String(name ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/::/g, ': :').slice(0, 120);
-export const marker = (check) => `<!-- harness-rounds:${String(check).replace(/[^\w .:/-]/g, '_').slice(0, 100)} -->`;
+const safe = (check) => String(check).replace(/[^\w .:/-]/g, '_').slice(0, 100);
+export const marker = (check) => `<!-- harness-rounds:${safe(check)} -->`;
+export const rethinkMarker = (check) => `<!-- harness-rethink:${safe(check)} -->`;
 
 /** The newest run of one check on a commit: 'failed' | 'passed' | 'running' | null (never ran there, or it was
  *  cancelled, skipped or neutral: no round, and no pass either). */
@@ -74,24 +79,41 @@ export function headsOf(runs, opened = 0) {
   return [...first].sort((a, b) => a[1] - b[1]).map(([sha]) => ({ sha, runs: [] }));
 }
 
-/** What to do for one check: { handOver, line }. */
+/** What to do for one check: { step: null | 'rethink' | 'handOver', handOver, line }. */
 export function decide({ name, heads, mode, pr }) {
   const { failed, streak, running } = roundsOf(heads, name);
   name = plain(name);
   const shas = (streak ? failed.slice(-streak) : []).map((s) => s.slice(0, 7)).join(', ');
-  if (streak >= ROUNDS && running) return { handOver: false, line: `${name}: ${streak} failed round(s) in a row on #${pr} (${shas}), and the newest push is still running: no hand-over while a fix is in flight` };
-  if (streak < ROUNDS) return { handOver: false, line: `${name}: ${streak} failed round(s) in a row on #${pr} (${shas || 'none'}); the hand-over comes at ${ROUNDS}` };
-  return { handOver: true, line: `${name} failed on ${streak} pushes in a row on #${pr} (${shas}): stop fixing it here and hand it over (C24)${mode === 'enforce' ? '' : ' — observe: would hand over'}` };
+  const none = (line) => ({ step: null, handOver: false, line });
+  if (streak >= ROUNDS && running) return none(`${name}: ${streak} failed round(s) in a row on #${pr} (${shas}), and the newest push is still running: nothing written while a fix is in flight`);
+  if (streak < ROUNDS) return none(`${name}: ${streak} failed round(s) in a row on #${pr} (${shas || 'none'}); the rethink comes at ${ROUNDS}`);
+  const observe = mode === 'enforce' ? '' : ' — observe: would write it';
+  if (streak < HANDOVER) return { step: 'rethink', handOver: false, line: `${name} failed on ${streak} pushes in a row on #${pr} (${shas}): stop looping, rethink the approach and carry on (C24); hand-over at ${HANDOVER}${observe}` };
+  return { step: 'handOver', handOver: true, line: `${name} failed on ${streak} pushes in a row on #${pr} (${shas}), past the rethink: stop fixing it here and hand it over (C24)${observe}` };
 }
 
-/** The hand-over comment (enforce). */
+/** The rethink comment (enforce, at three). */
+export function rethinkText({ name, line }) {
+  name = plain(name);
+  return `${rethinkMarker(name)}
+**Three fix rounds on \`${name}\`: rethink the approach (core C24, K115):** ${line}.
+
+What happens now:
+1. No fourth fix of the same kind. The builder writes here, before its next push: what the three tries had in common, the real cause as far as it can show it, and the different approach it takes now; and it tells the project's coordinator.
+2. Then it carries on with that approach. It cuts none of the work it was given: no acceptance item dropped, no check skipped or weakened (C08).
+3. If the new approach also fails three rounds in a row, the builder stops and the pull request goes to the project's coordinator. A pass starts the count again, but this comment is written once per check on a pull request.
+
+A check that passed on a re-run with no change is a flake: find its root cause, or delete the test with the reason written (C08). It is never retried until green.`;
+}
+
+/** The hand-over comment (enforce, at six). */
 export function handOverText({ name, line, pr }) {
   name = plain(name);
   return `${marker(name)}
-**Stopped after ${ROUNDS} fix rounds (core C24, K086):** ${line}.
+**Stopped after ${HANDOVER} fix rounds, the rethink included (core C24, K086, K115):** ${line}.
 
 What happens now:
-1. The builder stops pushing fixes for \`${name}\`. Its note opens \`STOPPED —\` with what it tried in each round and what it learned.
+1. The builder stops pushing fixes for \`${name}\`. Its note opens \`STOPPED —\` with what it tried in each round, the approach it rethought, and what it learned.
 2. The project's coordinator takes it (this comment sets \`wake\`; a label set by the workflow's own token starts no run at once, so the coordinator's next run picks it up): a fresh look, another approach, or the card back to planning.
 3. If the coordinator's own three rounds do not clear it, it goes to Platform as an inbox card naming this pull request (#${pr}).
 
@@ -171,19 +193,27 @@ async function main() {
   for (const name of names) {
     const d = decide({ name, heads, mode, pr });
     console.log(`rounds: ${d.line}`);
-    if (!d.handOver) continue;
-    console.log(`guard-gate: ${JSON.stringify({ gate: 'rounds', mode, repo, pr, sha: String(run.head_sha).slice(0, 12), why: d.line })}`);
-    if (mode !== 'enforce') { console.log(`::warning title=harness-rounds (observe)::would hand over: ${d.line}`); summary.push(`- rounds (observe, would hand over): ${d.line}`); continue; }
+    if (!d.step) continue;
+    const word = d.step === 'rethink' ? 'rethink' : 'hand over';
+    console.log(`guard-gate: ${JSON.stringify({ gate: 'rounds', step: d.step, mode, repo, pr, sha: String(run.head_sha).slice(0, 12), why: d.line })}`);
+    if (mode !== 'enforce') { console.log(`::warning title=harness-rounds (observe)::would ${word}: ${d.line}`); summary.push(`- rounds (observe, would ${word}): ${d.line}`); continue; }
     comments ??= (await ghPages(api, `/repos/${repo}/issues/${pr}/comments`, { max: 20 })).items;
-    // only the workflow's own comment counts: anyone else pasting the marker cannot silence the hand-over
-    if (comments.some((c) => c?.user?.login === 'github-actions[bot]' && String(c.body || '').includes(marker(name)))) { console.log(`rounds: the hand-over for ${name} is already on #${pr}`); continue; }
+    const mark = d.step === 'rethink' ? rethinkMarker(name) : marker(name);
+    // only the workflow's own comment counts: anyone else pasting the marker cannot silence it
+    if (comments.some((c) => c?.user?.login === 'github-actions[bot]' && String(c.body || '').includes(mark))) { console.log(`rounds: the ${word} comment for ${plain(name)} is already on #${pr}`); continue; }
+    if (d.step === 'rethink') {
+      await api('POST', `/repos/${repo}/issues/${pr}/comments`, { body: rethinkText({ name, line: d.line }) });
+      console.log(`::warning title=harness-rounds::rethink: ${d.line}`);
+      summary.push(`- rounds (enforce, rethink): ${d.line}`);
+      continue;
+    }
     await api('POST', `/repos/${repo}/issues/${pr}/comments`, { body: handOverText({ name, line: d.line, pr }) });
     await api('POST', `/repos/${repo}/issues/${pr}/labels`, { labels: ['wake'] });
     console.log(`::warning title=harness-rounds::handed over: ${d.line}`);
     summary.push(`- rounds (enforce, handed over): ${d.line}`);
   }
   if (summary.length && process.env.GITHUB_STEP_SUMMARY) {
-    try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Fix rounds (K086)\n${summary.join('\n')}\n`); } catch { /* the log lines above say it */ }
+    try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Fix rounds (K086, K115)\n${summary.join('\n')}\n`); } catch { /* the log lines above say it */ }
   }
 }
 
