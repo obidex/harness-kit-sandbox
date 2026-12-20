@@ -212,7 +212,7 @@
       }
     },
     "gates": {
-      "description": "Optional (K084). Each gate's mode: off, observe (warns with what it would block; the default for every gate) or enforce (fails). Read from the base branch, so a pull request cannot change its own gate. harness-guard's gates: judge (a change to what judges it, or a weakened test, needs a `Review: <head sha> PASS` line), identity (every commit linked to a GitHub account), pre-pr (a `Ran: <sha> ... OK` line from `precheck.mjs --run`), stamp (K088: a `Verified: <sha> verify|rehearsal|review|none <what>` line saying how the change was checked). An enforce gate other than judge that blocked two earlier commits of a pull request lets the third pass, flagged in its log; a `Gate-reason: <gate>: <text>` line is logged with a block, never lifts it (K088). harness-rerun's gate (K086): rounds (at three pushes in a row on which the same check failed, hand the pull request over: enforce writes one comment and sets `wake`).",
+      "description": "Optional (K084). Each gate's mode: off, observe (warns with what it would block; the default for every gate) or enforce (fails). Read from the base branch, so a pull request cannot change its own gate. harness-guard's gates: judge (a change to what judges it, or a weakened test, needs a `Review: <head sha> PASS` line), identity (every commit linked to a GitHub account), pre-pr (a `Ran: <sha> ... OK` line from `precheck.mjs --run`), stamp (K088: a `Verified: <sha> verify|rehearsal|review|none <what>` line saying how the change was checked). An enforce gate other than judge that blocked two earlier commits of a pull request lets the third pass, flagged in its log; a `Gate-reason: <gate>: <text>` line is logged with a block, never lifts it (K088). harness-rerun's gate (K086, K115): rounds (at three pushes in a row on which the same check failed, ask the builder to rethink its approach: enforce writes one comment; at six, hand the pull request over: enforce writes one comment and sets `wake`).",
       "type": "object",
       "additionalProperties": { "enum": ["off", "observe", "enforce"] }
     },
@@ -255,6 +255,11 @@
     },
     "papercuts": {
       "description": "Optional. The private issue this project's papercuts go to, owner/name#N (C28, K070; .harness/tools/papercut.mjs). Unset: the repository's own open issue labelled `papercut`, opened by the tool's first report. Never an issue in a public repository.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$"
+    },
+    "owner_pulls": {
+      "description": "Optional. The private issue this project's owner pull-ins are logged on, owner/name#N (C19, K113; .harness/tools/owner-pulls.mjs). Unset: the repository's own open issue labelled `owner-pulls`, opened by the tool's first entry. Never an issue in a public repository.",
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$"
     }

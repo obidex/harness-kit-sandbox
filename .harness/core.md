@@ -30,7 +30,7 @@
   blast radius. Unsure → 3.
 - **C10 Independent review.** Tier 3 gets a fresh-context reviewer with only the diff and rulebook:
   "List only problems you'd block the merge for: file, line, why, how to show it fails." Fix every
-  block; blocked after 3 rounds → STOPPED.
+  block; rounds are capped by C24.
 - **C11 Build floor.** Only a broken essential workflow, a security failure, data corruption or broken
   money math blocks a merge; other findings are logged.
 
@@ -42,8 +42,8 @@
   branch admits only fixes.
 - **C14 Failure handling.** A refused command or safety refusal is a finding: report the exact command;
   never retry, reword or route around it. Name a missing repo, secret or tool, never mock or swap it,
-  and finish the rest. Three failures in a row on one step, or the turn budget → STOPPED with what is
-  complete.
+  and finish the rest. Three failures in a row on one step (a PR's rounds: C24), or the turn budget →
+  STOPPED with what is complete.
 - **C15 Stale work.** Green unmerged PRs, conflicts and quiet cards are listed regularly; each resumes
   or STOPS.
 
@@ -56,7 +56,9 @@
 - **C18 Ratchet.** A correction lands in its narrowest home, global only when it recurs; an owner's
   correction to how work runs is a decision that day.
 - **C19 Prevention.** Every owner correction or repeated failure ends with a prevention, as high as is
-  worth it (`correct` skill); a one-off slip is fixed, not ruled.
+  worth it (`correct` skill); a one-off slip is fixed, not ruled. Each time work pulls the owner in (a
+  `WAITING FOR YOU`, a decision card, a paste), log it that turn: cause and the fix that stops the next
+  (`owner-pulls.mjs log`).
 - **C26 Stale instructions.** Repository text that conflicts with consistent code patterns yields to
   them unless the task says otherwise, never against security or the owner's rules; file the conflict.
 - **C28 Papercuts.** When a tool, skill, rule or instruction fights you (a broken flag, a wrong step, a
@@ -72,8 +74,11 @@
   PR, commit, next action, deadline.
 - **C23 Cleanup is part of done.** Every reminder, watch and routine retires with the work it serves;
   a card closes only after its follow-ups are off; one-time items never re-create.
-- **C24 Failure caps.** Three unanswered wakes, three pushes for one failing check, or a repeated failed
-  fix → the coordinator takes over or changes approach.
+- **C24 Failure caps.** Three rounds on one change (review blocks, or pushes for one failing check or
+  comment) end the loop: no fourth fix of the same kind; write on the PR what the tries shared, the
+  cause and the new approach, tell the coordinator, then carry on with it, never cutting the work or
+  weakening a check. Three more rounds, three unanswered wakes, or a failed fix tried again → STOPPED;
+  the coordinator takes over or changes approach.
 - **C25 Waits wake themselves.** Each wait on CI, a review or another thread sets one self-reminder
   (or watcher) at the expected finish (C04). A wake reads the real state, then continues or
   sets one more; 3 per wait, then STOPPED with why. Merge decisions read the PR, never another thread's
