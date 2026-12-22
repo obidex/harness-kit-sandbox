@@ -34,7 +34,7 @@
 //                                         the fire_trigger call after a START failed (same --issue, within
 //                                         30 minutes of that START): releases the claim,
 //                                         marks the start failed and leaves the `wake` label on the issue
-//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>] [--next <n>[,<m>]]
+//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>] [--next <n>[,<m>]] [--feed <file> | --feed-git <clone>]
 //                                         the run's last step (K100): posts "Run ended" on the STATE issue;
 //                                         the job (issue_comment) then releases the claim itself and starts
 //                                         the next queued wake. For a run whose own label removal is refused.
@@ -43,6 +43,8 @@
 //                                         --keep names it (the run asks for one more run on the same issue)
 //                                         --next (run end names the next item): the run puts `wake` on its
 //                                         next ranked item(s) first, and the job starts that one next
+//                                         (K118: the usage guard holds it near a limit; --feed or --feed-git adds
+//                                         the status feed's allowances and runners to GitHub's budget)
 //                                           WAKE-END: OK …       recorded;  WAKE-END: REFUSED …  not recorded
 //
 // The contract (.harness/wake.md):
@@ -74,7 +76,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghClient, ghPages } from './lib.mjs';
-import { guard } from './budget.mjs';
+import { guard, loadFeed } from './budget.mjs';
 
 export const WAKE = 'wake';
 export const CLAIM = 'coordinator-running';
@@ -959,7 +961,11 @@ async function main() {
     if (read.length) {
       let core = null;
       try { core = (await gh('GET', '/rate_limit'))?.resources?.core ?? null; } catch { /* unread counts as LOW */ }
-      const g = guard({ core });
+      // the feed's allowances and runners count too when the run has the feed (--feed <status.json> | --feed-git <clone>)
+      let feed = null;
+      try { feed = loadFeed({ file: argv.includes('--feed') ? opt('--feed') : undefined, git: argv.includes('--feed-git') ? opt('--feed-git') : undefined }); }
+      catch (e) { console.log(`wake: the status feed could not be read (${String(e.message).slice(0, 100)}); GitHub's budget alone is counted`); }
+      const g = guard({ core, feed });
       level = g.level;
       if (level !== 'OK') console.log(`wake: usage guard ${level}${g.reasons.length ? ` (${g.reasons.join('; ')})` : ''}`);
     }

@@ -40,7 +40,14 @@ that count most.
 
 ## 2. One chore run per burst
 
-`harness-scrub` has one concurrency group for the repository's issues and comments: at most one run
+**Only a text that may hold something to clean starts the job (K120).** `harness-scrub`'s `if` looks for the few
+words every pattern of `scrub.mjs` needs (`GATE`, made from `HINTS`), in the event's own body; any other event is
+skipped before a runner is asked, and a skipped job costs nothing. The gate is wider than the patterns, never
+narrower: the tool itself does nothing on a text the gate would skip, so a new pattern outside the gate fails
+`test-scrub`. A text left dirty because its run failed is swept by the next run that starts (within a day); the
+weekly audit (O09) reports what is left.
+
+`harness-scrub` has one concurrency group for the repository's issues and comments (on the job, so a skipped event never enters it): at most one run
 going and one waiting, and GitHub drops the older waiting run when a newer one arrives. A pull request's
 own events (opened, edited, a review) keep one group per pull request, so a comment never leaves a
 cancelled scrub check on its head. Each run cleans its own event's body, then sweeps every issue, pull
@@ -54,6 +61,13 @@ clean, a failing sweep is a warning and the check stays green (such a run never 
 next run from an issue or comment fails when its sweep fails. A fork's or Dependabot's pull-request
 event has a read-only token, keeps its own group and sweeps nothing. `harness-audit` and `harness-guard`
 keep one run per pull request (`cancel-in-progress`).
+
+**`harness-audit` starts only for a change it reads (K120)**: `.harness/**`, `CLAUDE.md`, `AGENTS.md`, `.claude/**`,
+`.github/**`, and the decision and state files its `precheck` step holds (`**/decisions/**`, `**/DECISIONS.md`,
+`**/STATE.md`); never for an edited title or body, which it does not read. The weekly run reads everything. So it
+**must never be a required check**: GitHub reports nothing for a workflow its paths left out, and the pull request
+would wait for ever. `hands.mjs validate` and the audit (A11) refuse a ruleset or profile that requires a check
+only a path-bound workflow makes.
 
 ## 3. Checks scaled to the change, with a full run every night
 

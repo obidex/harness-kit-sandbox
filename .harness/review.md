@@ -26,6 +26,15 @@ command and the end time he names.
   nothing, so it needs no owner's command; `"on"` or leaving it out changes nothing, and any other value
   switches the reviewer off. `switch` prints it as `pull_requests`.
 
+**The job does not start while the switch is off (K120).** The end time is also written into the installed
+workflow's `if`, so an event outside it is skipped before a runner is asked, and the window closes by itself.
+GitHub reads an `if` before any step runs, so it cannot read the settings file there. The session that changes
+`until` runs `node .harness/tools/harness.mjs lanes` in the same pull request (a repository with its own copy of
+the workflow and no kit lock: `review.mjs window --write`). A workflow out of step with the file fails
+`harness.mjs status`, the audit (A04) and `hands.mjs control-check`; `review.mjs window` prints both. Where the
+file names no `until`, the variable `REVIEW_UNTIL` is the end time: write it in UTC (`2026-12-22T20:59:00Z`), since
+the `if` compares text. The job still reads the file and decides as before; the window only saves the empty runs.
+
 ## Where the settings live (K060)
 
 **`.github/harness-review.json`** on the default branch, changed by a reviewed pull request like any
@@ -171,8 +180,8 @@ organisation:
 3. The four identifiers in the settings file (public repository: the variables
    `REVIEW_FEDERATION_RULE`, `REVIEW_ORGANIZATION`, `REVIEW_SERVICE_ACCOUNT`, `REVIEW_WORKSPACE`).
 
-Until the federation rule is named the job asks nothing, whatever the switch. While off it reads only
-the settings file and ends in seconds. On a private repository with no self-hosted `CHORE_RUNNER` or
+Until the federation rule is named the job asks nothing, whatever the switch. While off it does not
+start (K120). On a private repository with no self-hosted `CHORE_RUNNER` or
 `RUNNER` (the profile's `chore_runner` counts, K063) it starts only where the variables
 `REVIEW_FEDERATION_RULE` and `REVIEW_UNTIL` are both set (any value), so installed-and-off costs no
 hosted minutes (K061); the file's `until` then decides.
@@ -201,7 +210,7 @@ on the same commit is still queued or running ends in seconds (K093): only the l
 Every check run and commit status on the head commit is finished and good, and each of the profile's
 `branches.required_checks` has reported. A run cancelled because a newer run of the same check replaced
 it is left out. The job starts when a workflow named in the file's `workflows:` list finishes (no
-wildcards). A project whose last pull-request workflow has another name is reviewed only when that
+wildcards); `harness-scrub` is not one, since it runs on every comment and judges no code (K120). A project whose last pull-request workflow has another name is reviewed only when that
 workflow finishes within the 90-second wait; adding a name is a kit change.
 
 ## The full check of existing code (K055)

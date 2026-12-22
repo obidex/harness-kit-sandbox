@@ -12,7 +12,9 @@
 # Settings in a file (K060): the end time and the identifiers live in .github/harness-review.json on
 # the default branch, an ordinary reviewed change with no settings page. An Actions variable of the
 # same name (REVIEW_UNTIL, REVIEW_FEDERATION_RULE, ...) is read only for a setting the file leaves out.
-# The tool reads the file first and stops there while the switch is off: a job of seconds.
+# While the switch is off no job starts (K120): the end time is written into the job's condition below when the
+# kit installs this file, and again by `harness.mjs lanes` in the pull request that changes it; harness.mjs
+# status and the audit (A04) fail while the two disagree. The tool still reads the file first and decides.
 # No stored key: GitHub's identity token for this run is swapped for an Anthropic access token that
 # lasts minutes (workload identity federation). The federation rule, organization, service account and
 # workspace are identifiers, not secrets. The federation rule on the other side is tied to this file on
@@ -28,7 +30,8 @@
 # Caps, in review.mjs: $2.50 and 40 reviews a UTC day per repository (REVIEW_DAILY_USD and
 # REVIEW_DAILY_CAP may only lower them), one review per commit, 5 minutes a run.
 # Cost (O13): the API calls, about $0.10 a review on the default model and twice that on high-risk
-# paths; and one short job per finished workflow listed below. On a private repository without a
+# paths; and, inside the window only, one short job per finished workflow listed below (not the scrubber's: it says
+# nothing about the change, and is not waited for, K120). On a private repository without a
 # self-hosted CHORE_RUNNER or RUNNER the job starts only when the variables REVIEW_FEDERATION_RULE and
 # REVIEW_UNTIL are both set, as before K060, so it adds no GitHub-hosted minutes (about 1 a run; up to 3
 # while it waits); there the variables, set to any value, let the job start, and the file's until decides.
@@ -40,24 +43,27 @@ name: harness-review
 
 on:
   workflow_run:
-    workflows: [harness-guard, harness-audit, harness-scrub, ci, CI, check, checks, test, tests, build, hands-check]
+    workflows: [harness-guard, harness-audit, ci, CI, check, checks, test, tests, build, hands-check]
     types: [completed]
 
 permissions:
   contents: read
 
-concurrency:
-  group: harness-review-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
-
 jobs:
   review:
     name: harness-review
+    # The first line is the review window (K120): the end time from .github/harness-review.json, written here by
+    # `harness.mjs lanes` ('' = the file names none, so the variable counts; '0' = off). Outside it no runner is taken.
     if: >-
+      github.event.workflow_run.updated_at < ('' || startsWith(vars.REVIEW_UNTIL, '2') && vars.REVIEW_UNTIL || '0') &&
       (vars.CHORE_RUNNER != '' || vars.RUNNER != '' || !github.event.repository.private || (vars.REVIEW_FEDERATION_RULE != '' && vars.REVIEW_UNTIL != '')) &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    # on the job, not the workflow (K120): a run its condition skips never replaces the waiting review of this branch
+    concurrency:
+      group: harness-review-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     runs-on: ${{ vars.CHORE_RUNNER || vars.RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 12
     permissions:
@@ -76,7 +82,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Review the pull request and keep its one comment
         env:

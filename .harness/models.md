@@ -3,21 +3,29 @@
 > Lookup only, never loaded. Part of K049. The roles are O06 and A23; this file holds the facts they
 > are tuned to and Anthropic's effort advice. Re-check the facts when a model or a default changes.
 
-## Models and effort, one table (builders on Opus 5.6 since 22 Dec 2026; roles set by K066)
+## Today's versions (the one place that names them, K120)
+
+A role names a family, and the run uses that family's newest model: Opus 5.6 (`claude-opus-5-6`), Fable 5.2
+(`claude-fable-5-2`), Haiku 5.5 (`claude-haiku-5-5`), Sonnet 5.6 (`claude-sonnet-5-6`). A new model changes this
+paragraph, and A23's copy of it when an adapter next changes (that needs a replay). A tool that pins an older id
+(`review.mjs`, `agent-sweep.mjs`, `impossible.json`) does so on purpose, with its price or its measured result,
+and moves in a release of its own.
+
+## Models and effort, one table (roles set by K066)
 
 | Run | Model | Effort | Source |
 |---|---|---|---|
-| Coordinator (the project chat), routing and short replies | Opus 5.6, as set by the platform | low or medium | its session record; owner, 22 Dec 2026 |
-| Coordinator's planning (a batch, a card's design) | Fable 5.2 | high | K066 |
-| Builder thread, clear and bounded (tier 1-2), and a rules or process package | Opus 5.6 (`claude-opus-5-6`) | medium | K066; owner, 22 Dec 2026: every project on Opus 5.6 |
-| Builder thread, hard, risky, machine or unattended work (tier 1-2) | Opus 5.6 (`claude-opus-5-6`) | high | K066; owner, 22 Dec 2026 |
-| Tier-3 change (C09) | Fable 5.2 | high | K066 |
-| Fresh-context independent reviewer (C10, O07) | Fable 5.2, named by the call | high | K066 |
-| Log digest, read-only helper; the state note and a failed log, briefs in `lookups.md` (K070) | Haiku 5.5 | low | O06 |
+| Coordinator (the project chat), routing and short replies | Opus, as set by the platform | low or medium | its session record; owner, 22 Dec 2026 |
+| Coordinator's planning (a batch, a card's design) | Fable | high | K066 |
+| Builder thread, clear and bounded (tier 1-2), and a rules or process package | Opus | medium | K066; owner, 22 Dec 2026: every project's builders on the newest Opus |
+| Builder thread, hard, risky, machine or unattended work (tier 1-2) | Opus | high | K066; owner, 22 Dec 2026 |
+| Tier-3 change (C09) | Fable | high | K066 |
+| Fresh-context independent reviewer (C10, O07) | Fable, named by the call | high | K066 |
+| Log digest, read-only helper; the state note and a failed log, briefs in `lookups.md` (K070) | Haiku | low | O06 |
 | Other subagents | the parent thread's model, unless the call names one | the parent's | Claude Code's subagent default |
-| Scheduled helper task (a daily start, a check-in, a kickoff), named in its settings, never the account default | Haiku 5.5 | low | O06, K058 |
+| Scheduled helper task (a daily start, a check-in, a kickoff), named in its settings, never the account default | Haiku | low | O06, K058 |
 | Event-fired coordinator and doorbell tasks | the account default (no model set) | default | the tasks' settings |
-| CI jobs that call the API (credit check, failure digest) | Haiku 5.5 | none | the workflow files |
+| CI jobs that call the API (credit check, failure digest) | Haiku | none | the workflow files |
 | Second review of a pull request, and the full check of existing code (`review.md`) | Sonnet; Opus on high-risk paths | medium | K054, K055 |
 | The owner's laptop (Remote Control and his own sessions) | his largest model at the top effort | top | his setting; he changes it, never an agent |
 | Anything at `xhigh` or `max` | | only with a measured gain, recorded on its card | Effort, below |

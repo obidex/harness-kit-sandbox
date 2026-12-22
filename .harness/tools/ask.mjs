@@ -31,7 +31,7 @@
 // ASK_APP_LOGIN, the hands App's login: no other author's comment is ever an answer.
 
 import { fileURLToPath } from 'node:url';
-import { findChannel, ghClient, ghPages } from './inbox.mjs';
+import { findChannel, ghClient, ghPages, viaProxy } from './inbox.mjs';
 
 export const LABEL = 'needs-owner';
 export const ASK = 'panel-ask', ANSWER = 'panel-answer', WITHDRAW = 'panel-withdraw';
@@ -155,6 +155,7 @@ export async function settle(call, { repo, issue, app }) {
 
 // --- command line --------------------------------------------------------------------------------
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  viaProxy();
   const [cmd, ...rest] = process.argv.slice(2);
   const arg = (k) => { const i = rest.indexOf(`--${k}`); return i < 0 ? undefined : rest[i + 1]; };
   const all = (k) => rest.flatMap((v, i) => (rest[i - 1] === `--${k}` ? [v] : []));

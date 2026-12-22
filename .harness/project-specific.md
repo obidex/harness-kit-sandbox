@@ -13,7 +13,7 @@
 | L01 | The currency model and its one documented exception (rate source, business-day time zone) | ERP AGENTS §1 · D252, D253 | Business rule of one company. The kit keeps only the generic SD01/SD02. |
 | L02 | Readers without a cost permission see cost elements absent, never disabled | ERP AGENTS §3 | A product decision for one app's UI. Candidate capability rule if a second app needs it. |
 | L03 | The design-approval protocol details (session phrases, number of options, artboard handling) | ERP STRATEGIST §2 · D248, D251, D253 | The owner's design ritual varies by product; the kit keeps WA01's outcome only. |
-| L04 | The migration approval mechanism: SQL and hash on the card plus a reaction, vs the owner's review on the head commit | ERP AGENTS §4 · D257, D258, D285; WEB AGENTS §4 · W196, W211 | Two working mechanisms bound to each project's CI; the kit fixes the outcome (DB02), not the mechanism. See X01. |
+| L04 | The migration approval mechanism: SQL and hash on the card plus a reaction, vs an independent review's pass on the head commit and a fresh verified backup | ERP AGENTS §4 · D257, D258, D285; WEB AGENTS §4 · W465 | Two working mechanisms bound to each project's CI; the kit fixes the outcome (DB02), not the mechanism. See X01. |
 | L05 | The example-data delegation of migration consent | ERP · D264, D273 | Tied to one database's data-status marker and launch plan. |
 | L06 | Tier-3 path lists | ERP AGENTS §4, tier3-guard; WEB AGENTS §4 | Per codebase. Carried by the profile's `risk.tier3_paths`. |
 | L07 | Domain review seats (bypass, compliance, test validity, Postgres semantics) and their prompts | ERP .claude/agents · D282 | Lenses written for one schema and permission model. The kit keeps C10's fresh-context review. |
@@ -36,9 +36,9 @@
 
 | ID | Topic | ERP | WEB | Kit position |
 |---|---|---|---|---|
-| X01 | Migration approval act | A reaction on a hash-carrying comment | The owner's own review on the head commit | Both satisfy DB02. Owner to pick one in H3/H4, or keep both as local mechanisms. |
-| X02 | Thread model | Sonnet or Opus by task (D275) | Opus for every thread (run-card §1) | O06 (owner default) says by task. Resolved by the owner (K006, 3A): WEB aligns to O06 when it adopts the kit. |
+| X01 | Migration approval act | A reaction on a hash-carrying comment | An independent review's pass on the head commit plus a fresh verified backup, no owner act (W465) | Settled: both satisfy DB02 and stay local mechanisms. |
+| X02 | Thread model | Sonnet or Opus by task (D275) | Opus for every thread (run-card §1) | Settled: O06 names the roles and `models.md` the models, for every project (K066). |
 | X03 | Review scope | Reviewer on tier 3, money, stock, permission diffs (D282) | Reviewer on every code diff (run-card §5) | Both fit C10; WEB's is a tightening, recorded as a profile exception. |
 | X04 | Dependency-bot PRs | Merged as a named rider when grouped minor/patch and green | Never merged; the update is applied in a card's PR | No kit rule yet. Owner decision when a project enrolls. |
-| X05 | Requesting the owner's review on PRs | Not addressed | Forbidden (run-card §6) | The cloud platform auto-requests the requester's review on PRs it opens. O11 says the owner is never a merge gate; requesting review for visibility does not make him one. Needs an owner call if he wants no review requests. |
+| X05 | Requesting the owner's review on PRs | Not addressed | Forbidden (run-card §6) | The cloud platform auto-requests the requester's review on PRs it opens. Settled by O11: the owner is never a merge gate, so a request the platform makes is for visibility and nothing waits on it. |
 | X06 | Owner steps per message | "a few", in one batch | At most 3 per message (W230) | O02 says "a few"; WEB's 3 is a tightening. |
