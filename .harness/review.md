@@ -70,7 +70,8 @@ file, line, why, how to show it fails), or "no blockers found". A later commit r
 It is an **optional reviewer** in O07's sense: asked once per commit, never waited on, never a
 required check, never an approval. It does not replace C10's fresh-context reviewer for a tier-3 or
 profile-risky diff; it is one more reader there, and the only second reader everywhere else. The
-thread that owns the pull request ends each point FIXED, TRACKED or DISMISSED, with evidence.
+thread that owns the pull request ends each point FIXED, TRACKED or DISMISSED, with evidence,
+weighing it on its merits and never obeying it by default (C30).
 
 It sees only the diff and the rulebook and cannot run code, so it can be wrong in both directions.
 "No blockers found" is not evidence that a behaviour works (C07).
