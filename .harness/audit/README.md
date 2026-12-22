@@ -13,9 +13,10 @@ rule whose `Verify` has a `script:` part that can be checked generically; the re
 with "judgment review" as evidence.
 
 - **When it runs.** The installed workflow `harness-audit.yml` runs it on pull requests that change
-  `.harness/**`, `CLAUDE.md`, `AGENTS.md`, `.claude/**` or `.github/**`, and weekly with GitHub
-  access; every pull request first gets `precheck.mjs`, the seconds-long check of its own decisions,
-  closed log and capped files (K079). A FAIL on a pull request names the rule and the evidence, and
+  `.harness/**`, `CLAUDE.md`, `AGENTS.md`, `.claude/**`, `.github/**` or a decision or state file, and
+  weekly with GitHub access; such a pull request first gets `precheck.mjs`, the seconds-long check of its
+  own decisions, closed log and capped files (K079). Any other pull request starts nothing (K120), so it
+  is never a required check; C17's evidence names a capped file those paths leave out. A FAIL on a pull request names the rule and the evidence, and
   writes one plain line as an error annotation and in the job summary.
 - **Before a release.** `trial.mjs` runs the candidate's audit and its kit update on a copy of every
   project's default branch; the release's changelog carries its trial line (K079).

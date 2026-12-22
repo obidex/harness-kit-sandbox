@@ -17,7 +17,8 @@
 //                        "Round N: K blocks" lines in the PR body and comments; a PR with none counts its
 //                        "changes requested" reviews instead
 //   false DONEs          work reported done that was not: an agent PR whose merge commit's push run on
-//                        the default branch failed, a merged revert, an issue or PR reopened
+//                        the default branch failed, a merged revert, an issue or PR reopened (not by a bot for
+//                        a red main already counted, K122)
 //   sat green            of those, how long each sat with every check on its merged head green before
 //                        it merged (K069): the median in minutes and how many sat over WAIT_MINUTES, a
 //                        thread that was not there when its checks went green
@@ -96,12 +97,27 @@ export function reviewRounds(texts) {
 }
 
 /** One commit's finished checks as a first-pass verdict (K092): red when any failed; none yet (null) when one
- *  was cancelled or went stale, since a run a newer push replaced judged nothing; else green. */
+ *  was cancelled or went stale, since a run a newer push replaced judged nothing; else green. `settled` runs first. */
 export function passVerdict(done) {
   if (!done.length) return null;
   if (done.some((r) => FAILED_RUN.has(r.conclusion))) return false;
   if (done.some((r) => !OK_CONCLUSIONS.has(r.conclusion))) return null;
   return true;
+}
+
+/** One commit's finished checks without what a cancelled run left behind (K122). A newer run on the same commit (a
+ *  second push of a label, an edited description) cancels the older one, whose last job (`ci-ok`, `if: always()`)
+ *  still runs and fails only because the others were cancelled: a failure in a check suite with a cancelled run,
+ *  started after that run ended, judged nothing. A cancelled run that a newer finished run of the same check
+ *  replaced is left out too. A failure that came first (a matrix leg that cancels the rest) still counts. */
+export function settled(done) {
+  const suite = (r) => r.check_suite?.id;
+  const cancelled = done.filter((r) => r.conclusion === 'cancelled');
+  const echo = (r) => FAILED_RUN.has(r.conclusion) && suite(r) !== undefined
+    && cancelled.some((c) => suite(c) === suite(r) && Date.parse(r.started_at) >= Date.parse(c.completed_at));
+  const again = (c) => c.conclusion === 'cancelled' && suite(c) !== undefined
+    && done.some((o) => o.name === c.name && suite(o) > suite(c) && !echo(o));
+  return done.filter((r) => !echo(r) && !again(r));
 }
 
 /** When a PR was a draft, from its issue events (K112): [from, to] spans in ms. A PR whose first draft event is
@@ -136,7 +152,7 @@ export function judged(runs, spans = []) {
 export async function firstPass(repo, shas, spans = []) {
   for (const sha of shas.slice(0, spans.length ? 10 : 5)) {
     const { items } = await pages(`/repos/${repo}/commits/${sha}/check-runs?filter=latest`, { key: 'check_runs', max: 2 });
-    const v = passVerdict(judged(items, spans));
+    const v = passVerdict(judged(settled(items.filter((r) => r.status === 'completed')), spans));
     if (v !== null) return v;
   }
   return null;
@@ -175,6 +191,7 @@ async function section(errors, name, fn) {
 /** The metrics of one repository. */
 export async function measure(repo, { now = Date.now(), days = 7, owner = null, apps = ['claude'] } = {}) {
   const start = now - days * DAY;
+  const inWindow = (at) => Date.parse(at) >= start && Date.parse(at) <= now;   // --now in the past ends the window there (K122)
   const since = new Date(start).toISOString();
   const errors = [], partial = [];
   const out = { repo, window: { start: since, end: new Date(now).toISOString(), days }, errors, partial };
@@ -184,7 +201,7 @@ export async function measure(repo, { now = Date.now(), days = 7, owner = null, 
     if (r.cut) partial.push('issues updated in the window');
     return r.items;
   });
-  const merged = (recent || []).filter((i) => i.pull_request?.merged_at && Date.parse(i.pull_request.merged_at) >= start);
+  const merged = (recent || []).filter((i) => i.pull_request?.merged_at && inWindow(i.pull_request.merged_at));
   const agentPrs = merged.filter((i) => isAgent(i, apps)).sort((a, b) => Date.parse(b.pull_request.merged_at) - Date.parse(a.pull_request.merged_at));
   if (agentPrs.length > MAX_PRS) partial.push(`agent PRs (${MAX_PRS} of ${agentPrs.length} read)`);
   out.agentPrsMerged = recent ? agentPrs.length : null;
@@ -204,6 +221,7 @@ export async function measure(repo, { now = Date.now(), days = 7, owner = null, 
       const runs = pr.merge_commit_sha ? (await get(`/repos/${repo}/actions/runs?head_sha=${pr.merge_commit_sha}&event=push&per_page=50`)).workflow_runs || [] : [];
       rows.push({
         number: i.number,
+        names: new Set([...String(pr.body || '').matchAll(/(?<![\w/])#(\d+)\b/g)].map((x) => Number(x[1]))),
         firstPass: await firstPass(repo, commits, spans),
         reviewed: rounds.size > 0 || changes > 0,
         // a PR that records rounds counts them; "changes requested" counts only where it records none
@@ -227,13 +245,16 @@ export async function measure(repo, { now = Date.now(), days = 7, owner = null, 
   } else { out.firstPass = null; out.reviewBlocks = null; out.satGreen = null; }
 
   // false DONEs
-  const reopened = await section(errors, 'issue events', async () => {
+  const events = await section(errors, 'issue events', async () => {
     const r = await pages(`/repos/${repo}/issues/events`, { max: 5, stop: (e) => Date.parse(e.created_at) < start });
     if (r.cut) partial.push('issue events');
-    return [...new Set(r.items.filter((e) => e.event === 'reopened' && Date.parse(e.created_at) >= start).map((e) => e.issue?.number))];
+    return r.items.filter((e) => e.event === 'reopened' && inWindow(e.created_at)).map((e) => ({ number: e.issue?.number, bot: isBot(e.actor) }));
   });
-  if (detail && reopened && recent) {
-    const mainRed = detail.filter((d) => d.mainRed).map((d) => d.number);
+  if (detail && events && recent) {
+    const red = detail.filter((d) => d.mainRed), mainRed = red.map((d) => d.number);
+    // a job that reopens the card of a PR that turned main red reports that same false DONE: counted once (K122)
+    const same = (e) => e.bot && red.some((d) => d.number === e.number || d.names.has(e.number));
+    const reopened = [...new Set(events.filter((e) => !same(e)).map((e) => e.number))];
     const reverted = merged.filter((i) => /^revert\b/i.test(i.title || '')).map((i) => i.number);
     out.falseDone = { total: mainRed.length + reverted.length + reopened.length, mainRed, reverted, reopened };
   } else out.falseDone = null;
@@ -271,7 +292,7 @@ export async function measure(repo, { now = Date.now(), days = 7, owner = null, 
     return r.items;
   });
   if (!owner) { errors.push('owner touches: no --owner given'); out.ownerTouches = null; } else if (recent && comments) {
-    const human = (x) => x.user?.login === owner && !x.performed_via_github_app && !hasMarker(x.body) && Date.parse(x.created_at) >= start;
+    const human = (x) => x.user?.login === owner && !x.performed_via_github_app && !hasMarker(x.body) && inWindow(x.created_at);
     const count = recent.filter(human).length + comments.filter(human).length;
     out.ownerTouches = { count, perWeek: Math.round((count * 7 * 10) / days) / 10 };
   } else out.ownerTouches = null;
@@ -314,6 +335,7 @@ async function main() {
   const days = Number(one('--days') || 7);
   if (!(days > 0 && days <= 31)) { console.error('metrics: --days is 1 to 31'); process.exit(2); }
   const now = one('--now') ? Date.parse(one('--now')) : Date.now();
+  if (!Number.isFinite(now)) { console.error('metrics: --now is not a time'); process.exit(2); }
   const apps = (process.env.METRICS_AGENT_APPS || 'claude').split(',').map((s) => s.trim()).filter(Boolean);
   const results = [];
   for (const repo of repos) results.push(await measure(repo, { now, days, owner: one('--owner') || null, apps }));

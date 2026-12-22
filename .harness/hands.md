@@ -84,8 +84,8 @@ copy fails by design.
 Under a strict required-checks rule a PR falls behind whenever its base moves, and auto-merge then waits
 forever. `hands-keep` (K012) brings every open kit update PR of the App's that is behind up to date
 through the App (GitHub's update-branch), so checks run again and auto-merge goes on; no session updates
-such a PR by hand. `hands-update` turns `hands-keep` on and runs it once whenever it opens or finds a kit
-update PR; it then runs hourly and turns itself off once none is open. A PR open longer than
+such a PR by hand. `hands-update` turns `hands-keep` on whenever it opens or finds a kit
+update PR, and runs it once for one it finds already open (a new one is current, K121); it then runs hourly and turns itself off once none is open. A PR open longer than
 `HANDS_KEEP_HOURS` (control repository variable, default 72) is left to the stale-work check. A
 conflicted or draft PR is never touched. Each update is a line in the hands log; a refused update fails
 the run, one problem under the alert standard. The newest `hands-keep` run replaces an older one
@@ -188,10 +188,10 @@ self-hosted `RUNNER`, with N enrolled settings repositories and K repositories t
 | `hands-explain` | control repo | dispatch by the panel host, one per Explain press; at most 3 requests a day per wake channel | 1 | ~1 per press, at most ~90 |
 | `hands-start` | control repo | dispatch by an allowed caller, one per start of a workflow in `hands-start.json` (K105) | 1 | ~1 per start |
 | `hands-check` | control repo | each PR push there; each merge to main | 1 | ~1 per PR push, ~1 per merge |
-| `harness-audit` | each project | PR opened, pushed, reopened or edited; weekly | 1 | ~1 per PR event + 4 (a fork's PR always hosted) |
+| `harness-audit` | each project | PR opened, pushed or reopened that touches the kit's, agents', workflow, decision or state files (K120); weekly | 1 | ~1 per such push + 4 (a fork's PR always hosted) |
 | `harness-inbox` | each project | an issue labelled `inbox` or reopened | 1, only for a queued request | ~1 per request; 0 with a self-hosted lane |
-| `harness-scrub` | each project | every issue, PR, comment and review posted or edited | 1 | one running and one waiting per repository (K059): a burst costs one or two runs; 0 with a self-hosted lane |
+| `harness-scrub` | each project | an issue, PR, comment or review posted or edited whose text may hold something to clean (K120) | 1, else skipped at no cost | one running and one waiting per repository (K059): a burst costs one or two runs; 0 with a self-hosted lane |
 | `harness-rerun` | each project | a listed pull-request workflow failed on its first attempt (K075) | 1, only then | ~1 per such failure, a few a month; 0 with a self-hosted lane |
 | `harness-guard` | each project | PR opened, pushed, reopened or edited | 1 | ~1 per PR push or edit (about 20 s); 0 with a self-hosted lane |
 | `harness-stale` | each project | daily; dispatch | 1 | ~30; 0 with a self-hosted lane |
-| `harness-review` | each project | a listed pull-request workflow finished green; on a private repository without a self-hosted runner, skipped unless `REVIEW_FEDERATION_RULE` and `REVIEW_UNTIL` are set (K060) | 1 | ~1 per finished workflow; 0 with a self-hosted lane. API calls are paid from the API credit (`review.md`) |
+| `harness-review` | each project | a listed pull-request workflow finished green before the switch's end time (K120); on a private repository without a self-hosted runner, skipped unless `REVIEW_FEDERATION_RULE` and `REVIEW_UNTIL` are set (K060) | 1 | ~1 per finished workflow; 0 with a self-hosted lane. API calls are paid from the API credit (`review.md`) |

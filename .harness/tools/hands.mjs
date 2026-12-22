@@ -41,7 +41,8 @@
 import { readFileSync, existsSync, readdirSync, appendFileSync, writeFileSync, mkdirSync, rmSync, lstatSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateSchema, parseYaml, triggers, plainValueProblems, ghCall, ghClient, ghPages } from './lib.mjs';
+import { validateSchema, parseYaml, triggers, pathBound, pathBoundText, plainValueProblems, ghCall, ghClient, ghPages } from './lib.mjs';
+import { windowProblem, WORKFLOW_FILE as REVIEW_FILE, SETTINGS as REVIEW_SETTINGS } from './review.mjs';
 import { body as inboxBody, parse as inboxParse, trusted as inboxTrusted, deliver as inboxDeliver, LABEL as INBOX_LABEL } from './inbox.mjs';
 import { readList as readStartList, LIST as START_LIST } from './start.mjs';
 
@@ -175,11 +176,12 @@ export function validate(settings, root) {
   if (repo.squash_merge_commit_message === 'BLANK' && repo.squash_merge_commit_title !== 'PR_TITLE') errors.push('squash_merge_commit_message "BLANK" needs squash_merge_commit_title "PR_TITLE" in the same file: GitHub takes COMMIT_OR_PR_TITLE only with COMMIT_MESSAGES and refuses the write (422), so nothing in it would land');
   // a required check that no pull_request job produces would block every merge
   const dir = join(root, '.github/workflows');
-  const jobs = new Set();
+  const jobs = new Set(), wfs = [];
   for (const f of existsSync(dir) ? readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)) : []) {
     let wf = {};
     try { wf = parseYaml(readFileSync(join(dir, f), 'utf8')) || {}; } catch { continue; }
     if (!triggers(wf).some((t) => t === 'pull_request' || t === 'pull_request_target')) continue;
+    wfs.push({ file: f, wf });
     for (const [id, job] of Object.entries(wf.jobs || {})) jobs.add(job?.name && !String(job.name).includes('${{') ? String(job.name) : id);
   }
   for (const rs of settings.rulesets || []) {
@@ -188,6 +190,7 @@ export function validate(settings, root) {
       for (const c of rule.parameters?.required_status_checks || []) {
         if (!jobs.has(c.context)) errors.push(`ruleset "${rs.name}": required check "${c.context}" is not a job any pull_request workflow here runs, so no PR could merge`);
       }
+      for (const b of pathBound(wfs, (rule.parameters?.required_status_checks || []).map((c) => c.context))) errors.push(`ruleset "${rs.name}": ${pathBoundText(b)}`);
     }
   }
   return errors;
@@ -635,6 +638,10 @@ async function main() {
     const dir = join(resolve(argv[1] || '.'), '.github/workflows');
     const files = Object.fromEntries(readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)).map((x) => [x, readFileSync(join(dir, x), 'utf8')]));
     const problems = controlProblems(files);
+    // the control repository keeps its own copy of the reviewer: its condition carries its settings file's end time (K120)
+    const own = resolve(argv[1] || '.'), textOf = (p) => (existsSync(join(own, p)) ? readFileSync(join(own, p), 'utf8') : null);
+    const out = windowProblem(textOf(REVIEW_FILE), textOf(REVIEW_SETTINGS));
+    if (out) problems.push(`${out}: run node <kit>/.harness/tools/review.mjs window --write`);
     // the copies match the kit this repository pins (K053). Only where that can be judged: this tool
     // runs from a kit checkout (an installed project has no templates) at the pinned version.
     const root = resolve(argv[1] || '.'), kit = resolve(kitDir, '..');

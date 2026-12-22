@@ -15,6 +15,11 @@
 //                                            with --until it checks a value instead, and whether
 //                                            pull_requests switches the pull-request reviewer alone off
 //                                            (K098). It sets nothing (JSON)
+//   node .harness/tools/review.mjs window [--write] [--file path]
+//                                            whether the workflow's own condition carries the settings
+//                                            file's end time (K120; exit 1 when not); --write puts it
+//                                            there in a repository that keeps its own copy (one the kit
+//                                            installs is written by `harness.mjs lanes`, with the lock)
 //
 // The switch (K055). The reviewer is OFF unless its end time is a date and time with its offset that
 // has not passed. Installing the workflow and its identifiers switches nothing on; the end time
@@ -88,7 +93,7 @@
 
 import { FILE as CHECKLIST, itemsOf, parseDiff, firedText } from './checklist.mjs';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ghClient, ghPages } from './lib.mjs';
 
@@ -115,7 +120,7 @@ export const DAILY_USD = 2.5, DAILY_CAP = 40;
 export const MAX_DIFF = 150000, MAX_FILES = 300, MAX_RULES = 40000, MAX_PR_TEXT = 4000, MAX_OUT = 16000, MAX_ANSWER = 6000;
 export const WAIT_MS = 90000, POLL_MS = 15000, ASK_MS = 480000;
 // K093: the workflows whose end starts this job, word for word the template's `workflows:` (test-review.mjs holds them equal)
-export const LISTED = Object.freeze(['harness-guard', 'harness-audit', 'harness-scrub', 'ci', 'CI', 'check', 'checks', 'test', 'tests', 'build', 'hands-check']);
+export const LISTED = Object.freeze(['harness-guard', 'harness-audit', 'ci', 'CI', 'check', 'checks', 'test', 'tests', 'build', 'hands-check']);
 // K093: the list a repository's own copy names (harness-hands and roadmap keep their own), read from its default branch.
 // Only a one-line flow list counts (the form every copy uses); unreadable or in another form: null, and no run ends
 // early (the wait decides), since a guessed list could end a run that nothing would start again
@@ -179,6 +184,33 @@ export function switchOf(env, now = Date.now()) {
  *  owner's command; only switching one on does (K055). */
 export const prReviewOff = (env) => String(env?.REVIEW_PULL_REQUESTS ?? '').trim().toLowerCase() === 'off';
 export const PR_OFF_WHY = 'the pull-request reviewer is switched off (pull_requests is "off" in .github/harness-review.json); the full check of existing code keeps its own end time';
+
+// --- the window in the workflow (K120) ---------------------------------------------------------------
+// A job's `if:` cannot read a file, so a finished workflow took a runner only to learn that the reviewer is off. The
+// end time is therefore written into the job's condition, from the settings file, like the chore lane (K063):
+// `updated_at < ('<UTC end time>' || the variable || '0')`. Both sides are UTC times of one form, which GitHub compares
+// as text, so the job stops starting at the end time by itself; the tool still reads the file and decides.
+const SLOT = /(github\.event\.workflow_run\.updated_at < \()'([0-9TZ:-]*)'( \|\| )/;
+/** What the condition carries for a settings file's text (null: no file): its end time in UTC; '' when it names none, so
+ *  the variable REVIEW_UNTIL counts, as in settingsOf; '0', never ahead of any time, when it switches the review off. */
+export function windowOf(text) {
+  const s = settingsOf(text, {});
+  if (s.problem || prReviewOff(s.env)) return '0';
+  if (s.from.until !== 'file') return '';
+  const { until } = switchOf(s.env, 0);   // read at no particular time: the same file always gives the same window
+  return until ? until.replace(/\.\d+Z$/, 'Z') : '0';
+}
+/** The window a workflow's text carries, or null when it has no place for one (a copy from before 0.105.0). */
+export const windowIn = (text) => String(text ?? '').match(SLOT)?.[2] ?? null;
+/** The workflow with this window written in; unchanged when it has no place for one. */
+export const renderWindow = (text, window) => { if (!/^[0-9TZ:-]*$/.test(window)) throw new Error(`not a window: ${window}`); return text.replace(SLOT, (_, a, _old, b) => `${a}'${window}'${b}`); };
+/** One plain sentence when a workflow's window is not the settings file's, or null. */
+export function windowProblem(workflow, settings) {
+  const has = windowIn(workflow), want = windowOf(settings);
+  if (has === null || has === want) return null;
+  const say = (w) => (w === '' ? 'no end time' : w === '0' ? 'off' : `on until ${w}`);
+  return `the reviewer's window is out of step: ${SETTINGS} says ${say(want)}, the job's condition in ${WORKFLOW_FILE} says ${say(has)}, and the condition is what starts a review`;
+}
 
 // --- the settings file (K060) -----------------------------------------------------------------------
 export const SETTINGS = '.github/harness-review.json';
@@ -356,13 +388,25 @@ export function spent(comments, now = Date.now(), since = null) {
 
 // --- the checks -------------------------------------------------------------------------------------
 const GOOD = ['success', 'neutral', 'skipped'];
-/** green, pending or red for a commit: its check runs (this job's own left out), its statuses, and
+/** The scrubber's job (K120): it cleans the description and says nothing about the change, so it is not waited for. */
+export const SCRUB = 'scrub';
+/** Did a newer run of the same workflow replace this failed check (K122)? A cancelled run's last job (`ci-ok`, `if:
+ *  always()`) still runs and fails because the others were cancelled. It counts as replaced only when its own check
+ *  suite holds a cancelled run and one newer suite repeats both that run's name and this one's; else it stays red. */
+export function replaced(r, all) {
+  const suite = (x) => x.check_suite?.id;
+  if (r.status !== 'completed' || GOOD.includes(r.conclusion) || !suite(r)) return false;
+  const newer = all.filter((o) => suite(o) > suite(r));
+  const again = new Set(newer.filter((o) => o.name === r.name).map(suite));
+  return again.size > 0 && all.some((c) => suite(c) === suite(r) && c.conclusion === 'cancelled' && newer.some((o) => o.name === c.name && again.has(suite(o))));
+}
+/** green, pending or red for a commit: its check runs (this job's own and the scrubber's left out), its statuses, and
  *  each check the profile requires, which must be there and green. */
 export function checks(runs, status, required = []) {
-  const all = runs.filter((r) => r.name !== MARK);
+  const all = runs.filter((r) => r.name !== MARK && (r.name !== SCRUB || required.includes(SCRUB)));
   // a run cancelled because a newer run of the same check replaced it (a workflow's own concurrency,
   // on a quick second push or an edited description) says nothing about the commit: the newer one does
-  const mine = all.filter((r) => !(r.conclusion === 'cancelled' && all.some((o) => o.name === r.name && o.id > r.id)));
+  const mine = all.filter((r) => !(r.conclusion === 'cancelled' && all.some((o) => o.name === r.name && o.id > r.id)) && !replaced(r, all));
   const states = (status?.statuses || []).map((s) => s.state);
   if (mine.some((r) => r.status === 'completed' && !GOOD.includes(r.conclusion)) || states.some((s) => s === 'failure' || s === 'error')) return 'red';
   if (mine.some((r) => r.status !== 'completed') || states.includes('pending')) return 'pending';
@@ -817,6 +861,20 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         const s = settingsOf(text, process.env);
         console.log(JSON.stringify({ file: text === null ? null : path, source: s.from.until, value: s.env.REVIEW_UNTIL || '', ...(s.problem ? { problem: s.problem } : {}), ...switchOf(s.env), pull_requests: prReviewOff(s.env) ? 'off' : 'on' }));
       }
-    } else { console.error('usage: review.mjs run | spent --repo owner/name [--since day] | noise --repo owner/name [--since day] | switch [--until when] [--file path] (see the header)'); process.exit(2); }
+    } else if (cmd === 'window') {
+      // the job's condition against the settings file, in this checkout; --write sets it in a repository's own copy
+      const path = arg('file') || WORKFLOW_FILE;
+      const textOf = (p) => { try { return readFileSync(p, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; return null; } };
+      const wf = textOf(path), settings = textOf(SETTINGS);
+      if (wf === null) throw new Error(`no ${path} here`);
+      if (windowIn(wf) === null) throw new Error(`${path} has no window in its job's condition: copy the kit's template first (0.105.0 or later)`);
+      if (rest.includes('--write')) {
+        if (textOf('.harness/kit.lock.json')?.includes(`"${WORKFLOW_FILE}"`)) throw new Error('the kit installs this workflow here: run node .harness/tools/harness.mjs lanes, which updates the lock too');
+        writeFileSync(path, renderWindow(wf, windowOf(settings)));
+      }
+      const now = textOf(path), problem = windowProblem(now, settings);
+      console.log(JSON.stringify({ file: path, window: windowIn(now), ...(problem ? { problem } : {}) }));
+      if (problem) process.exit(1);
+    } else { console.error('usage: review.mjs run | spent --repo owner/name [--since day] | noise --repo owner/name [--since day] | switch [--until when] [--file path] | window [--write] [--file path] (see the header)'); process.exit(2); }
   } catch (e) { console.error(`review: ${e.message}`); process.exit(1); }
 }

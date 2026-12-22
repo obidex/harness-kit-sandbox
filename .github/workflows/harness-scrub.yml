@@ -9,7 +9,9 @@
 # One run per burst (K059, .harness/ci.md): issues and comments share one group for the repository (one
 # run going, one waiting; GitHub drops an older waiting run for a newer one), and each run sweeps every
 # body updated since the last green run from an issue or comment, so nothing a dropped run named is
-# missed. A pull request's own events keep a group per pull request, so a comment never leaves a
+# missed. A clean body starts no job (K120), so a burst of clean comments costs no runner at all; a body a failed
+# run left is swept by the next run that has one to clean, and the weekly audit (O09) reports any still left.
+# A pull request's own events keep a group per pull request, so a comment never leaves a
 # cancelled check on its head commit. Such a run is that pull request's check: every read is tried three
 # times, and once its own body is read clean a sweep that still fails is a warning, not a red check
 # (K075); it then anchors no later sweep, so the next issue or comment run sweeps those bodies.
@@ -32,13 +34,22 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: harness-scrub-${{ ((github.event.pull_request && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) || github.actor == 'github-actions[bot]') && github.run_id || github.event.pull_request.number || 'all' }}
-  cancel-in-progress: false
-
 jobs:
   scrub:
-    if: github.actor != 'github-actions[bot]'
+    # K120: a body with nothing to strip takes no runner (skipped: a required check reads that as passed). This
+    # condition is GATE in scrub.mjs, made from the words scrub.mjs needs; test-scrub holds the two equal.
+    if: >-
+      github.actor != 'github-actions[bot]' && (
+      contains((github.event.comment.body || github.event.review.body || github.event.issue.body || github.event.pull_request.body), 'claude.ai') ||
+      contains((github.event.comment.body || github.event.review.body || github.event.issue.body || github.event.pull_request.body), 'noreply@anthropic.com') ||
+      contains((github.event.comment.body || github.event.review.body || github.event.issue.body || github.event.pull_request.body), 'claude-session:') ||
+      (contains((github.event.comment.body || github.event.review.body || github.event.issue.body || github.event.pull_request.body), 'generated') && contains((github.event.comment.body || github.event.review.body || github.event.issue.body || github.event.pull_request.body), 'claude')))
+    # On the job, not the workflow (K120): a skipped run never enters the group, so a clean comment never
+    # replaces the waiting run of one that needs cleaning. Issues and comments: one going, one waiting for the
+    # repository; each run sweeps what a dropped one named (K059). A pull request's own events: a group each.
+    concurrency:
+      group: harness-scrub-${{ ((github.event.pull_request && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) || github.actor == 'github-actions[bot]') && github.run_id || github.event.pull_request.number || 'all' }}
+      cancel-in-progress: false
     runs-on: ${{ vars.CHORE_RUNNER || vars.RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
     permissions:
@@ -54,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Remove Claude attribution from the body
         env:

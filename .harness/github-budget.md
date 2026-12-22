@@ -41,3 +41,4 @@
 4. Read files with `git fetch`/`git show`, not the contents API; ask for one page, not every page, when the
    newest is enough.
 5. In a cloud session Node's fetch needs `NODE_USE_ENV_PROXY=1` to reach GitHub through the session's proxy.
+   `inbox.mjs`, `ask.mjs` and `decisions.mjs next` set it for themselves (K122); prefix the other tools with it.

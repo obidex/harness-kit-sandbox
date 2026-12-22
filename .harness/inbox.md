@@ -20,7 +20,8 @@ that line, so a request without one shows as "not read". Its holder keeps it cur
 `working` when it starts, `blocked` with what it waits on (the line then reads `blocked: <reason>`),
 `done` with its evidence. A request filed by hand (an issue labelled `inbox` with no inbox-id, such as a
 card a person or the strategist writes) is moved the same way: `state` adds the State line, and the
-Evidence line on `done`.
+Evidence line on `done`. Until it has a State line it counts as `queued`: `pending` lists it, and it wakes the
+coordinator once, like any other (K120). Only a trusted author's (owner, member, collaborator, an App) counts.
 
 **Beside State: Last step, Next step, Progress (K083).** A status page that reads only request bodies shows
 where a request stands from three optional lines under State, which `state` writes when given
@@ -36,17 +37,24 @@ scope; citing a decision never expands it.
 ## Pickup by label (K036)
 
 A repository whose coordinator runs are event-fired (`wake.md`, K033; its STATE issue exists) is
-woken by the label `wake` on the request itself, never by a comment. `send` always dispatches the
-control repository's `hands-inbox.yml` for it, whatever its kit: a label set with a workflow's own
-`GITHUB_TOKEN` starts no workflow, so the receiver's own `harness-inbox.yml` stands aside. The hands
-App sets the label (set again on `--again`, so GitHub sends a new event), and "Woke" is written once
-GitHub confirmed it. The receiver's wake job then starts a run or queues it behind the one running;
+woken by the label `wake` on the request itself, never by a comment. A session's `send` sets
+the label itself (K121): its token is a person's, whose label starts the wake job, and nothing runs on a
+hosted machine. A sender with another kind of token (a server's App) dispatches the control repository's
+`hands-inbox.yml`, whose hands App sets it. A label set with a workflow's own `GITHUB_TOKEN` starts no
+workflow, so the receiver's own `harness-inbox.yml` stands aside. The label is set again on `--again`, so
+GitHub sends a new event, and "Woke" is written once GitHub confirmed it. The receiver's wake job then starts a run or queues it behind the one running;
 its receipts are on the STATE issue and the request. While wakes are paused there (`wake-paused`),
 the label is set and waits, the request gets "Not delivered" with why, and the old channel is never
 used to get around the pause. Its old wake channel is no longer used and can close (`wake.md`,
-"Retiring the old wake channels") once nothing else posts on it. Senders need no new kit:
-`hands-inbox` decides. An unreadable STATE
+"Retiring the old wake channels") once nothing else posts on it. A sender on an older kit still
+goes through `hands-inbox`. An unreadable STATE
 lookup is "Not delivered", never the channel; a request carrying `wake-stopped` is not labelled.
+
+**A request filed by hand (K120)** has no `send` behind it, so the receiver's own `harness-inbox.yml` does it: it
+sets the label, which queues the wake, and starts `harness-wake.yml` with `via: inbox` (a workflow's own token may
+start a workflow by `workflow_dispatch`, the one such event). That counts as the label, not as a start by hand, so
+it lifts no pause. If the start is refused, the label waits for the end of the next run or the daily backstop. A
+repository without the kit's `harness-inbox.yml` still wakes nobody for a request filed by hand.
 
 ## Started by the sender (K056)
 
@@ -99,8 +107,8 @@ start a run, they are what waits.
 ## Cost (O13)
 
 The wake channel costs nothing: one comment per request on a pull request that never runs again.
-`hands-inbox` (only for a receiver without its own job) runs one job of about half a minute per
-dispatched wake: one GitHub-hosted minute each in a private control repository.
+`hands-inbox` (for a receiver without its own job, or a label wake whose sender is not a session) runs
+one job of about half a minute per dispatched wake: one GitHub-hosted minute each in a private control repository.
 `harness-inbox` runs one job of a few seconds per labelled or reopened inbox issue, on
 `${{ vars.RUNNER || 'ubuntu-latest' }}`: about one GitHub-hosted minute per request on a private
 repository without a self-hosted `RUNNER`; none with the Actions variable `RUNNER` set to a

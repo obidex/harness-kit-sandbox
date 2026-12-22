@@ -23,8 +23,9 @@ import { join, resolve, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { parseYaml, triggers, gh, validateSchema, fileHash, renderLane, unrenderLane, laneIn, LANE_FILE_RE, plainFail } from './lib.mjs';
+import { parseYaml, triggers, pathBound, pathBoundText, gh, validateSchema, fileHash, renderLane, unrenderLane, laneIn, LANE_FILE_RE, plainFail } from './lib.mjs';
 import { scrub } from './scrub.mjs';
+import { glob, windowProblem, SETTINGS as REVIEW_SETTINGS, WORKFLOW_FILE as REVIEW_FILE } from './review.mjs';
 import { plan as settingsPlan, validate as settingsValidate, SETTINGS_PATH } from './hands.mjs';
 import { loadSet, DEFAULT_BUDGET } from './load.mjs';
 import { problems as decisionProblems, load as loadDecisions, folderFor, verifiedMove, recordedEdit, diffParts } from './decisions.mjs';
@@ -243,6 +244,9 @@ const checks = {
     const lane = profile?.chore_runner ?? null;
     const off = Object.keys(lock.files).filter((p) => LANE_FILE_RE.test(p) && has(p)).filter((p) => { const t = read(p); return renderLane(unrenderLane(t), lane) !== t; });
     if (off.length) return [FAIL, `the profile's chore_runner is ${lane ? `'${lane}'` : 'unset'}, but ${short(off.map((p) => `${p} says ${laneIn(read(p)) ?? 'unset'}`).join(', '))}: run node .harness/tools/harness.mjs lanes`];
+    // so is the reviewer's end time (K120): a settings file switched on beside a closed condition would never review
+    const out = REVIEW_FILE in lock.files && windowProblem(read(REVIEW_FILE), has(REVIEW_SETTINGS) ? read(REVIEW_SETTINGS) : null);
+    if (out) return [FAIL, `${out}: run node .harness/tools/harness.mjs lanes`];
     return [PASS, `kit ${v} at ${lock.commit.slice(0, 12)}; ${Object.keys(lock.files).length} managed files match the lock${lane ? `; chore lane '${lane}' from the profile` : ''}`];
   },
   A05() {
@@ -283,6 +287,10 @@ const checks = {
       : [PASS, `none of the last ${commits.length} commits carry a Claude trailer or author${note}`];
   },
   A11() {
+    // a check the profile or the live ruleset requires, made only by a workflow that starts for some paths (K120)
+    const never = (list) => pathBound(workflows, list).map(pathBoundText);
+    const stated = never(profile?.branches?.required_checks);
+    if (stated.length) return [FAIL, short(`profile branches.required_checks: ${stated.join('; ')}`, 500)];
     const b = branchRules();
     if (!b) return [UNKNOWN, noAccess(api.rulesets)];
     if (bypassUnknown(b)) return bypassUnknown(b);
@@ -291,6 +299,7 @@ const checks = {
     if (!b.pr) problems.push('no pull_request rule');
     else if (JSON.stringify(b.pr.parameters?.allowed_merge_methods || []) !== '["squash"]') problems.push(`merge methods ${JSON.stringify(b.pr.parameters?.allowed_merge_methods)}`);
     if (!b.checks.length) problems.push('no required status check');
+    problems.push(...never(b.checks));
     if (b.bypass.length) problems.push(`${b.bypass.length} bypass actor(s)`);
     const want = profile?.branches?.required_checks || [];
     const missing = want.filter((c) => !b.checks.includes(c));
@@ -490,6 +499,10 @@ const checks = {
       }
     }
     for (const g of profile.canon.generated || []) if (!has(g)) problems.push(`generated ${g} missing`);
+    // the pull-request audit starts for the paths its workflow lists (K120): what it does not list is read weekly only
+    const starts = workflows.find((w) => w.file.endsWith('/harness-audit.yml'))?.wf?.on?.pull_request?.paths;
+    const weekly = Array.isArray(starts) ? [...new Set([d, `${folderFor(d)}/X001.md`, ...Object.keys(profile.canon.caps || {})])].filter((f) => !starts.some((g) => glob(g).test(f))) : [];
+    if (weekly.length) lostNote += `; read weekly only, not on each pull request (harness-audit's paths do not name them): ${weekly.join(', ')}`;
     const drift = (profile.canon.generated || []).length && /git diff --exit-code|--check|drift/i.test(wfText);
     if ((profile.canon.generated || []).length && !drift) problems.push('no CI drift check for generated references found');
     return problems.length ? [FAIL, short(problems.join('; '), 500)] : [PASS, `caps hold (${Object.keys(profile.canon.caps || {}).length} files); always-loaded set about ${load.tokens} of ${budget} tokens; ${d} only gained lines in its last 50 commits${lostNote}; generated references have a drift check`];

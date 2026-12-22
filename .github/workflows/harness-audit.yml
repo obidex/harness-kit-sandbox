@@ -2,15 +2,29 @@
 # Action group: auto (it checks, reports, alerts or wakes by itself; .harness/tools/actions.mjs)
 # Runs on the chore lane: CHORE_RUNNER when set, else RUNNER (K059, .harness/ci.md).
 # The kit's structural audit (.harness/audit/README.md §1). On a pull request it runs fully only when
-# kit, entry, agent or workflow files changed; every pull request first gets the seconds-long precheck
-# (K079: a decision edited, the closed log losing lines, a cap over), so a mistake fails the pull request
-# that makes it, not the next kit update. Weekly it also reads GitHub (rulesets, default-branch runs) and
-# reports to one issue.
+# kit, entry, agent or workflow files changed; one that changes a decision, the closed log or the state file gets the
+# seconds-long precheck alone (K079: a decision edited, the closed log losing lines, a cap over), so a mistake
+# fails the pull request that makes it, not the next kit update. Weekly it also reads GitHub (rulesets,
+# default-branch runs) and reports to one issue.
+# Never a required check (K120): it starts only for the paths below, and GitHub waits for ever for a required check
+# whose workflow did not start. hands.mjs validate and the audit (A11, A14) fail a repository that requires it.
+# No `edited`: it does not read the description, and a run for one would replace the running audit.
 name: harness-audit
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
+    paths:
+      # the full audit's: the same list as the step "Relevant change?" below
+      - '.harness/**'
+      - 'CLAUDE.md'
+      - 'AGENTS.md'
+      - '.claude/**'
+      - '.github/**'
+      # the precheck's (K079): the decisions, the closed log, the state file
+      - '**/decisions/**'
+      - '**/DECISIONS.md'
+      - '**/STATE.md'
   schedule:
     - cron: '23 5 * * 1'
   workflow_dispatch:
@@ -54,7 +68,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.scope.outputs.run == '1' || github.event_name == 'pull_request'
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: This change's own decisions, log and capped files (precheck, K079)
         if: github.event_name == 'pull_request'
