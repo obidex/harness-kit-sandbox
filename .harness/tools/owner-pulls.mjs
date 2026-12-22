@@ -14,9 +14,9 @@
 //                         owed (all time), and the comments in the window with a line opening `WAITING FOR YOU`
 //                         (a cross-check; decision cards in a chat leave none). Read only.
 //
-// Causes. His own (a fix may be given, `none` is allowed): money, design (his two decisions), sign-in, secret,
-// account, machine (a step on his own machine). Every other cause is work agents could have kept from him, and needs
-// a fix: decision (a call that was not his), confirm (asked to check what a session could detect), setting, refused
+// Causes. His own (a fix may be given, `none` is allowed): money (his one decision, O03), sign-in, secret, account,
+// machine (a step on his own machine). Every other cause is work agents could have kept from him, and needs a fix:
+// design (a design pick put to him; agents take their recommendation since K117), decision (a call that was not his), confirm (asked to check what a session could detect), setting, refused
 // (a safety refusal sent it to him), relay (asked to pass something between sessions), other.
 // A fix is `<kind> <https link>` with kind test, rule, skill, tool or redesign (the change that stops the next
 // one); or `owed <https link>` naming the card that will make it; or `none` (his own causes only).
@@ -39,8 +39,8 @@ export const MARK = '<!-- owner-pull -->';
 export const FIXED_MARK = '<!-- owner-pull-fixed -->';
 export const BODY_MARK = '<!-- owner-pulls -->';
 export const TARGET_PER_WEEK = 1;          // the owner's target, 20 Dec 2026 (K113)
-export const OWN = Object.freeze(['money', 'design', 'sign-in', 'secret', 'account', 'machine']);
-export const AVOIDABLE = Object.freeze(['decision', 'confirm', 'setting', 'refused', 'relay', 'other']);
+export const OWN = Object.freeze(['money', 'sign-in', 'secret', 'account', 'machine']);
+export const AVOIDABLE = Object.freeze(['design', 'decision', 'confirm', 'setting', 'refused', 'relay', 'other']);
 export const CAUSES = Object.freeze([...OWN, ...AVOIDABLE]);
 export const FIX_KINDS = Object.freeze(['test', 'rule', 'skill', 'tool', 'redesign']);
 export const MAX = 300;

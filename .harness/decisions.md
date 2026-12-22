@@ -1,14 +1,13 @@
 # Decisions · one file each
 
 > Lookup only, never loaded. K052 (owner 20 Nov 2026: "decisions written one file per decision so
-> parallel threads stop conflicting"). The tool is `tools/decisions.mjs`; C17 is unchanged: a
+> parallel threads stop conflicting"). The tool is `.harness/tools/decisions.mjs`; C17 is unchanged: a
 > decision is append-only, superseded and never edited.
 
 ## Why
 
-A register kept as one file gains every new entry on its last lines. Two threads that each record
-a decision therefore always conflict, and with every ready card running at once (`bulk.md`) that is
-every batch.
+A register kept as one file gains every entry on its last lines, so two threads that each record a
+decision always conflict, and every ready card runs at once (`bulk.md`).
 
 ## The shape
 
@@ -43,16 +42,16 @@ line names another ID, when a number is used twice, or when the log gained an en
 switch (any log number at or above a file's). The audit's C17 runs the same check and flags a
 decision file changed after it was written; the kit runs it on itself in `check-kit`.
 
-## Switching a project
+## An entry appended to the closed log, and other edits in history
 
-Nothing to migrate. From the kit release a project installs with this file, its next decision is
-written as a file; its rulebook's pointer to the register names the folder too. A thread that
-started on the older kit and appended to the log is caught by the check and moves its entry into a
-file. That move removes lines from the closed log; when the move is word for word, the audit proves it itself and
-C17 passes with no baseline line (K079). A move that changed anything on the way is listed for C17 in the
-audit baseline (`commits`, with `why`), and C17 skips that commit only (K067): an entry is matched on the full
-SHA it names, so a short one that names more than one commit skips nothing.
+The project's rulebook points to the folder as well as the log. A thread that appends to the closed log
+anyway is caught by the check and moves its entry into a file. When that move is word for word, the
+audit proves it itself and C17 passes with no baseline line (K079). A move that changed anything on the
+way is listed for C17 in the audit baseline (`commits`, with `why`), and C17 skips that commit only
+(K067): an entry is matched on the full SHA it names, so a short one that names more than one commit
+skips nothing.
+
 A written decision file is never edited; the one exception is a change that only takes out what a rule
 keeps out of files (a name, a host). Its commit is listed for C17 the same way, and the "never edited"
-test skips that commit only (K073). An edit that is already in history for any other reason is answered by
-a new decision that names it and its commit (`new --supersedes <ID> --commits <sha>`, K079).
+test skips that commit only (K073). Any other edit already in history is answered by a new decision
+that names it and its commit (`new --supersedes <ID> --commits <sha>`, K079).

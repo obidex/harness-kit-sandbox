@@ -31,10 +31,10 @@ He approves without reading, so the checking happens first.
 
 ## The offer
 
-One decision card with a recommendation (O03), then one message with the whole step. In order:
+One message with the whole step (O02); the recommendation is taken, not asked (O03). In order:
 1. What was blocked, in plain words, and that nothing ran.
-2. The decision: allow it on his machine, do it by hand once, or leave it; the recommendation first,
-   with the cost of each in minutes.
+2. The way taken (allow it on his machine, do it by hand once, or leave it) and why, with the minutes
+   of each other way; if he does nothing, it stays as it is.
 3. The whole step to the keystroke: the keys, the file, the line to find, the lines to paste, save.
    Minutes stated.
 4. What the lines open. A wide line gets its own plain sentence ("this lets me run any command as

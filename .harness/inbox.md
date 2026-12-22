@@ -11,9 +11,9 @@ Source, Outcome, Responsible coordinator, Covered by, State (`queued`, `working`
 `done`) and Evidence. Only `inbox.mjs` edits them. The ID is stable, so a redelivered request finds
 the existing issue and files nothing. `done` closes the issue with its evidence; replies and
 progress are comments on it. The thread that answers a request closes it in the same step as its
-DONE line (K071): `state --to done`, also for an issue with no inbox-id; a note that reports a merge says what
-it landed as (`landed.mjs owner/name#N`) or "main CI not checked", else it is refused (K107);
-one left open after DONE is a papercut (C28), and `metrics.mjs` counts it as answered, not closed.
+DONE line with `state --to done` (K071), also for an issue with no inbox-id. A done note that reports a
+merge says what it landed as (`landed.mjs owner/name#N`) or "main CI not checked", else it is refused
+(K107). A request left open after DONE is a papercut (C28); `metrics.mjs` counts it answered, not closed.
 
 **Every open request says its state in its own State line (K076).** A project's health page reads only
 that line, so a request without one shows as "not read". Its holder keeps it current with `state`:
@@ -27,9 +27,8 @@ where a request stands from three optional lines under State, which `state` writ
 `--last-step <text>`, `--next-step <text>` or `--progress <done>/<total>`:
 `- **Last step:** <text> (<ISO time>)`, `- **Next step:** <text>` and `- **Progress:** <done> of <total> done`.
 Each text is one line of at most 160 characters (the last step's time follows it). They stand in a run right
-after State: a later move replaces a line there, or adds it to the run in that order; the rest of the body, even
-a line of the same name elsewhere in it, is never touched, and a move without them leaves them as they were. Its holder
-fills them on every state change.
+after State: a later move replaces a line there or adds it in that order; nothing else in the body is touched,
+and a move without them leaves them as they were. Its holder fills them on every state change.
 
 A request proceeds only if an existing, verified owner decision or standing delegation covers its
 scope; citing a decision never expands it.
@@ -46,8 +45,7 @@ its receipts are on the STATE issue and the request. While wakes are paused ther
 the label is set and waits, the request gets "Not delivered" with why, and the old channel is never
 used to get around the pause. Its old wake channel is no longer used and can close (`wake.md`,
 "Retiring the old wake channels") once nothing else posts on it. Senders need no new kit:
-`hands-inbox` decides. A receiver with its own `harness-inbox` job takes 0.33.0 before its channel
-closes: an older job answers first, through the channel or with "Not delivered". An unreadable STATE
+`hands-inbox` decides. An unreadable STATE
 lookup is "Not delivered", never the channel; a request carrying `wake-stopped` is not labelled.
 
 ## Started by the sender (K056)
@@ -67,8 +65,8 @@ start a run, they are what waits.
    one, so each repository has one channel.
 2. An Actions job posts that comment, never a session (K024): every session acts as the owner's own
    GitHub account, and a subscribed session never receives a comment its own account posted. The
-   receiver's `harness-inbox.yml` posts it, started by the `inbox` label (kit 0.22.0 or later; a
-   resend sets the label again). For a repository without that job (no kit, or an older kit), `send`
+   receiver's `harness-inbox.yml` posts it, started by the `inbox` label (a resend sets the label
+   again). For a repository without that job (no kit), `send`
    dispatches the control repository's `hands-inbox.yml`, which posts it with the hands App
    (`INBOX_HANDS_REPO`, default `<owner>/harness-hands`).
 3. The receiving coordinator's session is subscribed to the channel, so the comment reaches it as a

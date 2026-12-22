@@ -18,74 +18,64 @@
   `.claude/skills/<name>/SKILL.md` and load when named; review seats are subagents in
   `.claude/agents/` with read-only tools and a pinned model. The kit's own skills come from
   `.harness/templates/skills/<name>/` and are installed as `.claude/skills/<name>/` (kit-managed).
-  A Claude Projects cloud thread does not load project skills (A15): there a rule that names a
-  skill (`correct`, `inbox`) means reading its `.claude/skills/<name>/SKILL.md` and following it.
+  Where skills do not load (A15), a rule that names a skill (`correct`, `inbox`) means reading its
+  `SKILL.md` and following it.
 - **A04 No plugin delivery.** Kit files are installed as a pinned copy in each project by
   `.harness/tools/harness.mjs`, listed with their hashes in `.harness/kit.lock.json`, and changed
   only by maintenance PRs (`hands-update`, A14). A plugin enabled on the account or in Project
-  settings does load in cloud threads, hooks included (tested Nov 2026: a `prompt.submit` and a
-  `tool.check` hook ran in a project thread), but a plugin is enabled by the owner, not by a
-  repository, so the kit never depends on one.
-- **A05 Settings are project-owned.** The kit does not manage `.claude/settings.json` (K001
-  boundary). It records what projects keep there today: attribution turned off; deny `--admin`
-  merges, force pushes, destructive git, `.env*` reads and edits to the settings file itself; a
-  session never edits its own settings.
+  settings does load in cloud threads, hooks included, but the owner enables it, not a repository,
+  so the kit never depends on one.
+- **A05 Settings are project-owned.** The kit does not manage `.claude/settings.json`. It records
+  what projects keep there: attribution off; deny `--admin` merges, force pushes, destructive git,
+  `.env*` reads and edits to the settings file itself; a session never edits its own settings.
 - **A15 Cloud threads load instructions, not settings.** A Claude Projects cloud thread loads
   `CLAUDE.md` with its imports and `.claude/rules/`, but not a repository's `.claude/settings.json`
-  (identity env, allow and deny rules, attribution), hooks, skills or `.mcp.json`, whether the
-  project has one repository or several (Claude Projects docs, Nov 2026; observed: a thread's
-  `GIT_AUTHOR_NAME` unset and the project's skills absent). So: identity comes from `git config` in
-  each clone before the first commit, from the project instructions; a thread never re-authors a
-  commit. What must not be skipped is enforced where no session can skip it: rulesets, required
-  checks and the hands App's workflows (the scrubber, `harness-guard`). A skill a rule names is read
-  from its file (A03). Every project copies the standing approvals from `standing-approvals.md` into
-  its instructions. A refused routine command is a settings fault: the coordinator fixes its cause
-  (an allow rule the owner adds, or a plugin the owner enables), never an owner sentence per push.
+  (identity env, allow and deny rules, attribution), hooks, skills or `.mcp.json`, with one repository
+  or several. So identity comes from `git config` in each clone before the first commit, and a thread
+  never re-authors a commit. What must not be skipped is enforced where no session can skip it:
+  rulesets, required checks and the hands App's workflows (the scrubber, `harness-guard`). Every
+  project copies the standing approvals from `standing-approvals.md` into its instructions. A refused
+  routine command is a settings fault: the coordinator fixes its cause (an allow rule or a plugin the
+  owner enables), never an owner sentence per push.
 
 ## Working in a session
 
 - **A06 After a pull request opens: auto-fix, auto-merge, one net (K069).** Every project, the same.
-  - *Auto-fix.* The thread that opens a PR subscribes to its activity (`subscribe_pr_activity`, what
-    the settings page calls auto-fix: a project thread's own instructions say to, so it is on by default
-    in every project). A failing check, a review or a comment then wakes it.
-  - *Auto-merge.* Once only the checks remain (the current commit's review done, C10, with a re-review
+  - *Auto-fix.* The thread that opens a PR subscribes to its activity (`subscribe_pr_activity`, the
+    settings page's auto-fix). A failing check, a review or a comment then wakes it.
+  - *Auto-merge.* Once only the checks remain (the current commit's review done, C10, re-reviewed
     after a later commit; the tier-3 line in the body, A12; no finding open), it turns on GitHub
-    auto-merge, squash, where the repository's settings file allows it (`allow_auto_merge: true` with
-    `squash_merge_commit_message: "BLANK"`, so no default body carries a trailer, O09). GitHub then
-    merges on the required checks and no thread waits for green. Before any later push it turns
-    auto-merge off, and on again only once the new commit has cleared the same gate. Under a strict
-    check rule it brings a branch that fell behind up to date on the server (A10). Where auto-merge
-    is off or the tool fails, it merges by hand on green (A10), as before.
-  - *Comments.* A bot's or a reviewer model's comment is a claim: check it in the code first (O07). A
-    small change asked for is made; one that widens the scope or changes the design is answered on the
-    PR and escalated to the coordinator, not built (C06). An advisory second reviewer comments only once
-    the checks are green, so with auto-merge on its comment can land after the merge: its points still
-    end FIXED, TRACKED or DISMISSED, as a follow-up PR or card where needed (O07). Three pushes for the same failing check or
-    comment: no fourth fix of the same kind; the thread writes its rethink on the PR, tells the coordinator and
-    carries on with the new approach; three more, and it stops and hands the PR to the coordinator (C24, K115).
+    auto-merge, squash, where the settings file allows it (`allow_auto_merge: true` with
+    `squash_merge_commit_message: "BLANK"`, so no default body carries a trailer, O09). Before any
+    later push it turns auto-merge off, and on again only once the new commit has cleared the same
+    gate. Under a strict check rule it updates a branch that fell behind on the server (A10). Where
+    auto-merge is off or the tool fails, it merges by hand on green (A10).
+  - *Comments.* A bot's or reviewer model's comment is a claim, checked in the code first (C30, O07).
+    A small change asked for is made; a scope or design change is answered on the PR and escalated,
+    not built (C06). An advisory second reviewer comments once checks are green, so its comment can
+    land after the merge: its points still end FIXED, TRACKED or DISMISSED, as a follow-up where
+    needed. Repeated pushes for one failing check or comment are capped by C24.
   - *Wait on the event (K109).* A thread whose work waits on CI, a merge or another project's pull
-    request subscribes to that pull request's activity, its own or the other project's, and finishes on
-    the event that wakes it; it never ends on "wake me" or a timed check alone. A thread start refused
-    for too many sessions is started again once one ends, never dropped.
-  - *One net.* A subscription alone is not a wait: an event that lands mid-turn may never wake you.
-    So a turn that ends with the PR open also leaves one net: a background watcher that polls CI and
-    prints one line (`PASSED`, `FAILED: <job>`, `STUCK`, `TIMEOUT`), or, when none covers the wait (a
-    review, another thread, a run past the watcher's timeout), one `send_later` self-reminder to this
-    session at the expected finish; at most three per wait (C25), each recorded on the card (C22) and
-    deleted at DONE (C23). The merge itself wakes the thread for C13. Never wait by sleeping in
-    conversation. A wait past the prompt-cache window (about an hour) leaves a C04 handover and ends.
-- **A07 Context budget.** Past about 200k tokens a thread hands over to a fresh one (C29) rather than
-  compacting; a resume after more than a day cut off does the same. Noisy steps (install, build, lint,
-  test) write to a log file and print only exit code and summary; read the log only on failure.
+    request subscribes to that pull request's activity and finishes on the event that wakes it, never
+    on "wake me" or a timed check alone. A thread start refused for too many sessions is started again
+    once one ends, never dropped.
+  - *One net.* An event that lands mid-turn may never wake you, so a turn that ends with the PR open
+    also leaves one net: a background watcher that polls CI and prints one line (`PASSED`,
+    `FAILED: <job>`, `STUCK`, `TIMEOUT`), or, where none covers the wait (a review, another thread, a
+    run past the watcher's timeout), one `send_later` self-reminder at the expected finish; at most
+    three per wait (C25), each on the card (C22), deleted at DONE (C23). The merge wakes the thread for
+    C13. Never wait by sleeping in conversation; a wait past the prompt-cache window (about an hour)
+    leaves a C04 handover and ends.
+- **A07 Context budget.** A long or cut-off thread hands over to a fresh one (C29) rather than
+  compacting. Noisy steps (install, build, lint, test) write to a log file and print only exit code
+  and summary; read the log only on failure.
 - **A25 A wake costs the whole context (K070).** Every wake re-reads the thread's context, so a turn
-  that only notes a finished task costs as much to start as one that works. Measured on one busy day
-  (25 Nov 2026, 20 threads, 140 wakes): 57 wakes ended within four model calls, 9% of the day's use,
-  most of them started by a finished background task. So: a subagent or command whose result the very
-  next step needs runs in the foreground; background work is for work that runs while you do other
-  work. Background work that finishes after its result already reached you (a subagent's hand-back
-  followed by its task notice) ends the turn with no tool call. A wait on CI or a review is a PR event
-  (A06) or one reminder, never a polling loop in the thread; a poll that cannot be avoided runs in a
-  Haiku worker that returns one line (`lookups.md`).
+  that only notes a finished task costs as much to start as one that works. A subagent or command
+  whose result the next step needs runs in the foreground; background work is for work that runs
+  while you do other work. A notice for background work whose result already reached you ends the
+  turn with no tool call. A wait on CI or a review is a PR event (A06) or one reminder, never a
+  polling loop in the thread; a poll that cannot be avoided runs in a Haiku worker that returns one
+  line (`lookups.md`).
 - **A08 Push coherent changes.** Push once quick checks pass, not several unfinished pushes: each
   push cancels and restarts the PR's CI.
 - **A09 Shell lessons.** Count with `grep -o … | wc -l`, not `grep -c`; under `pipefail` a trailing
@@ -105,40 +95,35 @@
 - **A16 Edit files with the file tools.** In a session without repository settings (A15), change
   files with the session's file-edit and write tools, never with a shell script (`python3 -`,
   `sed -i`, a heredoc into a file): shell edits of agent rule files go to the auto-mode classifier
-  and are refused unpredictably; file-tool edits inside the working directory have not been. Seen in a
-  several-repository project on 7-8 Oct 2026: nine refusals, every one a shell edit or a shell
-  command after one; eleven file-tool edits of rule files in one thread, none refused. A refused
-  shell edit is still reported (C14).
-- **A23 Name the model and the effort on every thread.** O06's roles, named as of 25 Nov 2026 (K066):
-  every builder thread on Opus 5.5; Fable 5.2 only for a coordinator's planning, tier 3 and independent
-  review (C10, O07); Haiku 5.5 only for reading logs and summarizing when that saves real work, never for
-  review or for money, stock or permission code, and named on every scheduled helper task (a daily
-  start, a check-in, a kickoff) so a weekly limit on the account default cannot stop it. Plain status stays on existing checks, with no
-  extra turn. Effort (Anthropic's guidance, K049; facts in `models.md`): low for a log digest
-  or a quick helper, medium where results hold, high for hard work and long unattended runs, xhigh or
-  max only where a gain was measured. A subagent is named with its model and effort, or it inherits
-  the thread's. The coordinator names both when it starts a thread, and its state note names the models
-  used; only the coordinator switches a thread's model. A long thread hands over (C29) and the work goes on in a fresh thread rather
-  than compacting a cold context. The coordinator reads `/usage` once a week and puts one line in the
-  weekly brief.
+  and are refused unpredictably; file-tool edits inside the working directory have not been. A
+  refused shell edit is still reported (C14).
+- **A23 Name the model and the effort on every thread.** O06's roles (K066), with today's models in
+  `models.md`: every builder thread on Opus 5.6 (`claude-opus-5-6`); Fable 5.2 only for a
+  coordinator's planning, tier 3 and independent review (C10, O07); Haiku 5.5 for log reading and
+  summaries that save real work and named on every scheduled helper task (a daily start, a check-in,
+  a kickoff), so a weekly limit on the account default cannot stop it. Effort: low for a log digest or
+  a quick helper, medium where results hold, high for hard work and long unattended runs, xhigh or max
+  only where a gain was measured. The coordinator names model and effort when it starts a thread, and
+  a subagent's are named or inherited knowingly. A long thread hands over (C29) rather than compacting
+  a cold context. The coordinator reads `/usage` once a week and puts one line in the weekly brief.
 - **A24 The one-time permission line.** When a step on an approved, reviewed card is stopped by a
   safety check or permission prompt on the owner's own machine, or is one he would otherwise repeat by
   hand and a permission line would let an existing route do it, offer him the line once: first an
-  existing route that needs nothing from him, then this, a manual step last. The offer is a decision
-  with a recommendation: what was blocked and that nothing ran; the whole edit to the keystroke, with
-  minutes; what the lines open, a wide one in its own plain sentence; "not tested until you do it, if it
-  still refuses I report the exact text and stop". After he says done, read how the lines landed (a
-  valid file, inside the list; read the permission list only, never the whole file, which can hold
-  secrets) before using them, then report with proof. Only he edits permission
-  settings; an agent never edits them and never asks him to switch a check off. A refusal still ends
-  the attempt (C14): his own change to his own permissions, offered once, is the only thing that
-  reopens it, never a reworded command, another tool or another session. No offer for spending, going
-  live in production, deleting data without a verified backup, or secrets. The narrowest line that
-  works: an exact command, or a script from a reviewed commit on the default branch, at a path the agent
-  cannot write, whose arguments it does not execute (any other script line is wide); a wide one (`ssh <host>:*`) needs a named reason and a look-again
-  date and is never given for a machine that holds real data. Each project keeps one list of the lines
-  (line, what it opens, wide or narrow, card, date; no secrets), read first, additions asked in one
-  batch. The how-to and the list's shape: `permission-line.md`.
+  existing route that needs nothing from him, then this, a manual step last. The offer states what was
+  blocked and that nothing ran; the whole edit to the keystroke, with minutes; what the lines open, a
+  wide one in its own plain sentence; "not tested until you do it, if it still refuses I report the
+  exact text and stop". After he says done, read how the lines landed (a valid file, inside the list;
+  read the permission list only, never the whole file, which can hold secrets) before using them, then
+  report with proof. Only he edits permission settings; an agent never edits them and never asks him
+  to switch a check off. A refusal still ends the attempt (C14): only his own change to his own
+  permissions, offered once, reopens it, never a reworded command, another tool or another session. No
+  offer for spending, going live in production, deleting data without a verified backup, or secrets.
+  The narrowest line that works: an exact command, or a script from a reviewed commit on the default
+  branch, at a path the agent cannot write, whose arguments it does not execute (any other script line
+  is wide); a wide one (`ssh <host>:*`) needs a named reason and a look-again date and is never given
+  for a machine that holds real data. Each project keeps one list of the lines (line, what it opens,
+  wide or narrow, card, date; no secrets), read first, additions offered in one batch. The how-to and
+  the list's shape: `permission-line.md`.
 
 ## GitHub enforcement
 

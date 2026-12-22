@@ -9,12 +9,12 @@
 - **C02 One outcome per card.** Stage, goal, context, numbered pass/fail acceptance, files it may
   touch, done-when, blocked-by.
 - **C03 How a card ends.** Its note opens `DONE —`, `WAITING FOR YOU — <exact action>`
-  (work waits on the owner), `WAITING ON <who> — <what>` naming its wake (C22), or `STOPPED — <why>`;
-  then `Waiting for you:` · `Changed:` · `Found:` (`none` where empty); the last line repeats the status.
-  "Nothing" is never a status while work waits on anyone.
-- **C04 Never stall silently.** End a turn only when DONE, STOPPED, waiting on the owner, or when a
-  wake you set will come (C25); a wait that may outlast the session leaves a handover.
-- **C05 Investigate first.** An assumption the code contradicts that changes the work is STOPPED.
+  (work waits on the owner), `WAITING ON <who> — <what>` naming its wake (C22), or
+  `STOPPED — <why>`; then `Waiting for you:` · `Changed:` · `Found:` (`none` where empty); the last line
+  repeats the status. "Nothing" is never a status while work waits on anyone.
+- **C04 Never stall silently.** A turn ends only on a C03 status, with a wake set for any wait (C25); a
+  wait that may outlast the session leaves a handover.
+- **C05 Investigate first.** If the code contradicts an assumption that changes the work, STOP.
   "No work needed" is a valid DONE, with why.
 - **C06 Scope.** Only the files the card names; no new dependency unless named. Extras go to NEXT;
   scope asks in review are escalated, not built.
@@ -51,7 +51,7 @@
   branch admits only fixes.
 - **C14 Failure handling.** A refused command or safety refusal is a finding: report the exact command;
   never retry, reword or route around it. Name a missing repo, secret or tool, never mock or swap it,
-  and finish the rest. Three failures in a row on one step (a PR's rounds: C24), or the turn budget →
+  and finish the rest. Three failures in a row on one step (PR rounds: C24) or a spent turn budget →
   STOPPED with what is complete.
 - **C15 Stale work.** Green unmerged PRs, conflicts and quiet cards are listed regularly; each resumes
   or STOPS.
@@ -66,37 +66,40 @@
   correction to how work runs is a decision that day.
 - **C19 Prevention.** Every owner correction or repeated failure ends with a prevention, as high as is
   worth it (`correct` skill); a one-off slip is fixed, not ruled. Each time work pulls the owner in (a
-  `WAITING FOR YOU`, a decision card, a paste), log it that turn: cause and the fix that stops the next
+  `WAITING FOR YOU`, a question, a paste), log it that turn: cause and the fix that stops the next
   (`owner-pulls.mjs log`).
 - **C26 Stale instructions.** Repository text that conflicts with consistent code patterns yields to
   them unless the task says otherwise, never against security or the owner's rules; file the conflict.
-- **C28 Papercuts.** When a tool, skill, rule or instruction fights you (a broken flag, a wrong step, a
-  silent error, a rule you had to work around), file it once with `papercut.mjs file` and carry on.
+- **C28 Papercuts.** When a tool, skill or rule fights you (broken, wrong, silent, or worked
+  around), file it once with `papercut.mjs file` and carry on.
 
 ## Finishing and waiting
 
-- **C20 Finish line.** A coordinator finishes the approved batch (fixes, reviews, merges, dependent
-  cards), no extra rounds; ready cards start now, a thread each.
+- **C20 Finish line.** A coordinator finishes its batch (fixes, reviews, merges, dependent cards);
+  ready cards start now, a thread each (C32).
 - **C21 Full handoff.** CI read → current commit reviewed → merge or auto-merge → card closed →
   coordinator told → batch continues.
 - **C22 Wait record.** A waiting card records the condition, who acts next, what wakes it, its owner,
   PR, commit, next action, deadline.
-- **C23 Cleanup is part of done.** Every reminder, watch and routine retires with the work it serves;
-  a card closes only after its follow-ups are off; one-time items never re-create.
+- **C23 Cleanup is part of done.** Every reminder, watcher and routine retires with the work it serves,
+  before its card closes; one-time items never re-create.
 - **C24 Failure caps.** Three rounds on one change (review blocks, or pushes for one failing check or
   comment) end the loop: no fourth fix of the same kind; write on the PR what the tries shared, the
-  cause and the new approach, tell the coordinator, then carry on with it, never cutting the work or
-  weakening a check. Three more rounds, three unanswered wakes, or a failed fix tried again → STOPPED;
-  the coordinator takes over or changes approach.
+  cause and the new approach, tell the coordinator and carry on with it, never cutting the work or
+  weakening a check. Three more rounds or a failed fix tried again → STOPPED; the coordinator takes
+  over.
 - **C25 Waits wake themselves.** Each wait on CI, a review or another thread sets one self-reminder
   (or watcher) at the expected finish (C04). A wake reads the real state, then continues or
   sets one more; 3 per wait, then STOPPED with why. Merge decisions read the PR, never another thread's
   message alone.
-- **C29 Long or cut-off threads hand over.** A thread past about 200k tokens of context, or woken after
-  more than a day cut off, starts no new step: it writes its C16 handover on its card, retires its
-  reminders, watchers and PR subscriptions, and ends `STOPPED — handed over (C29)`. The coordinator
-  continues the card in a fresh thread and never relays a new ask into the old one; a coordinator
-  writes its own handover on its state issue and starts its successor before it ends.
+- **C29 Long or cut-off threads hand over.** A thread past about 200k tokens, or woken over a day after
+  a cut-off, starts no new step: it writes its C16 handover on its card, retires
+  its wakes and subscriptions (C23) and ends `STOPPED — handed over (C29)`. The coordinator continues
+  the card in a fresh thread, never the old one; a coordinator hands over on its state issue and starts
+  its successor first.
+- **C32 Hill climb.** No project idles: a finished card starts its project's next ranked backlog item at
+  once, swarmed; the finish starts it, never a timer. Near a usage, minutes, API, build or runner limit,
+  only top items run, with an Ops-board alert (O10, O13); C13, C29, O19 hold.
 
 ## Finishing work
 
