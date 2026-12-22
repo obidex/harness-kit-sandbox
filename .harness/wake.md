@@ -27,6 +27,15 @@ Each run is short and fresh: it starts on an event, reads the state, acts, write
    run that died without "Run ended") spends nothing. Setting a label already on gives no event: to
    wake an issue again, remove `wake` and set it. A run that finds its issue waiting on other work
    simply ends; the next run is never started for the same thing.
+   **Run end names the next item (C32).** The finish event starts the next run: a run that leaves ranked work on its
+   board and no `wake` queued ends with `wake.mjs ended --repo <repository> --next <n>` (its top ranked open
+   item; `12,15` names more, in order). That puts `wake` on each named open issue first (a `wake-stopped` one is
+   skipped, never the STATE issue), then posts "Run ended" with a `<!-- wake-next [n] -->` mark, and the job
+   starts the first named item that is queued and under its caps, ahead of older wakes (`via: next`). Such runs
+   neither extend nor end a chain, so continuous work is not paused by the chain stop; it stays bounded by the
+   daily cap a repository, the per-issue caps and the stop for good. The usage guard (`budget.mjs`, K118,
+   `github-budget.md`) holds it near a limit: when GitHub's hourly budget is low only top items (Now, P0;
+   `WAKE_TOP_LABELS`) are named, when it is used up none, and the queue waits for the reset.
 4. **The receipt.** Before firing, the job posts a receipt comment on the STATE issue; the caps count
    receipts, so no run starts uncounted. Then it fires the project's scheduled task (`/fire`) and posts
    the session link on the STATE issue and the woken issue. A failed fire is marked failed, releases
@@ -180,6 +189,8 @@ The scheduled task's saved prompt says this. Each run:
    the job (`issue_comment`) takes the claim off and starts the next queued wake. A "Run ended" counts
    only from an account that may write, and only for starts before it; until one is posted the claim
    holds for 6 hours.
+   With ranked work left and nothing queued, it ends with `wake.mjs ended --repo <repository> --next <n>`
+   instead of removing the claim, so the next run starts at once on its top ranked item (above).
 
 A run never changes its own scheduled task, the workflow or the caps; never sets `coordinator-running`
 on any issue (only the job and `wake.mjs handoff` claim; with the label start, a claim set by anyone

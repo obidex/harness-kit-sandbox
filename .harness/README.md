@@ -51,6 +51,7 @@ Installed in each project as a pinned copy (K001). Layers, not systems:
 | Read-only lookups (K070): the state note and a failed log through a Haiku worker, the queue and papercut table by script | `lookups.md` | Lookup |
 | Runbook and skill linter (K070): numbered steps, a command and a check per step, a failure table, for every `SKILL.md` and file marked `<!-- runbook -->` | `tools/steps.mjs` | Run, never loaded |
 | Where the allowance goes (K072): price-weighted use by model, role and trigger from the threads' session records | `usage.md`, `tools/usage.mjs` | Lookup; tool run, never loaded |
+| The usage guard (K118): may a session start more work now, and which; GitHub's hourly budget (one per account, shared by every AI session), the feed's allowances and runners; unchanged GitHub answers read free (ETag), the secondary limit waited out | `github-budget.md`, `tools/budget.mjs` | Lookup; tool run, never loaded |
 
 `VERSION` is the kit version a project pins (imported by `CLAUDE.md`); cards record it. In a project,
 `kit.lock.json` lists every kit-managed file with its hash; `profile.json` is the project's own.
