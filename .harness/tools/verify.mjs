@@ -170,7 +170,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     say(`verify: ${c.id} ${v}${repeat > 1 ? ` (${results.filter(Boolean).length} of ${repeat} passed)` : ''} in ${((Date.now() - t) / 1000).toFixed(0)} s${c.shows ? ` — ${c.shows}` : ''}`);
     if (v !== 'PASS') bad++;
   }
-  if (bad) fail(`${bad} verify check(s) did not pass: the change is not verified (a FLAKY check needs its root cause, or deletion with the reason written)`);
+  if (bad) fail(`${bad} verify check(s) did not pass: the change is not verified (a FLAKY check needs its root cause found and fixed; it is never deleted, skipped or weakened, C08)`);
   const dirty = (git(['status', '--porcelain']) || '').trim() ? '+dirty' : '';
   console.log(chosen.length ? `Verified: ${(git(['rev-parse', 'HEAD']) || '').trim().slice(0, 7)}${dirty} ${chosen.map((c) => c.id).join(' ')}${repeat > 1 ? ` x${repeat}` : ''} OK` : 'verify: no check matches what this change touched (nothing run)');
 }

@@ -53,7 +53,7 @@ thread; the price is its proxy, and M2 below turns it into points of the week.
 
 | What goes wrong | Do |
 |---|---|
-| The session's safety check refuses to start the paging worker | a finding (C14): record the exact call, never page by another road; ask the owner once on a decision card (start the worker, or leave this project out) and name the rows "not measured" until he picks |
+| The session's safety check refuses to start the paging worker | a finding (C14): record the exact call, never page by another road; leave this project out (O03) and name its rows "not measured" |
 | `next` says no list_threads result was found | the worker skipped step 1's first call: start it again with the same brief |
 | A list_events call errors for one thread (not found, no access) | leave that thread out and name it under "not read" in the posted table |
 | `next` keeps printing the same call | the saved result was not written: run that one call yourself, then `next` again; after three, leave the thread out and name it |

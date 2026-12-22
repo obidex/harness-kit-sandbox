@@ -5,7 +5,7 @@
 > waiting on a person. The data and the clock are the project's own (its seed files, its app's clock); the kit
 > gives the two pieces every project needs the same way. Both are tools, run, never loaded.
 
-## 1. Slow internet: `tools/slow-net.mjs`
+## 1. Slow internet: `.harness/tools/slow-net.mjs`
 
 Three named profiles, test settings for a poor line (not measurements; a project may pass its own figures):
 
@@ -25,7 +25,7 @@ Three named profiles, test settings for a poor line (not measurements; a project
 - A spec that must hold on a slow line says what it proves: the screen shows its loading state, a second tap does
   not send twice, a dropped request is retried or says so, nothing is lost.
 
-## 2. Test logins: `tools/test-logins.mjs`
+## 2. Test logins: `.harness/tools/test-logins.mjs`
 
 The project lists one login per role in its own `.harness/test-logins.json` (shape: `examples/test-logins.example.json`):
 a key, a made-up email on a reserved test domain, `password` or `code` sign-in, and the REST steps that give the

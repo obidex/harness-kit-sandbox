@@ -3,8 +3,8 @@
 > What H1 found in the two first projects' harnesses and chose NOT to put in the kit, each with
 > why. They stay in each project's own rulebook, profile or decisions. Described by kind only:
 > no business data or private text is copied here. `ERP` = the web app, `WEB` = the public website.
-> A rule moves into the kit only by a new `DECISIONS.md` entry, typically when a second project
-> needs it (C18).
+> A rule moves into the kit only by a new kit decision (`decisions/K###.md`, K052), typically when a
+> second project needs it (C18).
 
 ## Left in the project
 
@@ -24,7 +24,7 @@
 | L12 | Canon file names, decision prefixes and formats (one-line vs two-line entries), byte-cap numbers | ERP canon-lint · D243, D291; WEB CLAUDE.md | Each project's canon grew differently; the kit requires caps and append-only (C17) and reads numbers from `canon.caps`. |
 | L13 | Which external reviewers run, on what, and their budget | ERP · D263, D280, D283, D287; WEB AGENTS §7 | Vendor and cost choices change often; O07 keeps them advisory. |
 | L14 | Self-hosted runner lanes, fallbacks and the ops menu's operations | ERP runbooks/automations · D269, D279; WEB db workflows · W199, W236 | Infrastructure of one setup. HI01–HI04 keep the generic outcomes. |
-| L15 | The coordinator's per-card status message (progress bar, pace estimate, check cadence) | ERP STRATEGIST §1; WEB skills/coordinate | Identical in both, but it is coordinator display, not a thread rule. Candidate to promote to owner defaults in H5. |
+| L15 | The coordinator's per-card status message (progress bar, pace estimate, check cadence) | ERP STRATEGIST §1; WEB skills/coordinate | Identical in both, but it is coordinator display, not a thread rule. Candidate for the owner defaults. |
 | L16 | Dependency-bot handling | ERP run-card §7; WEB AGENTS §6 · W114, W123 | The two projects differ (see X04); left local until the owner picks one. |
 | L17 | Thread capacity (threads at once, threads sharing a layout) | ERP STRATEGIST §1 · D256; WEB AGENTS §8 | The kit sets no limit on threads (C20, `bulk.md`, K051); what a project still names is its own scarce resources and shared files. |
 | L18 | The owner's personal context and vocabulary table | ERP STRATEGIST §5 | Personal data: never in this public repo. |
