@@ -34,13 +34,15 @@
 //                                         the fire_trigger call after a START failed (same --issue, within
 //                                         30 minutes of that START): releases the claim,
 //                                         marks the start failed and leaves the `wake` label on the issue
-//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>]
+//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>] [--next <n>[,<m>]]
 //                                         the run's last step (K100): posts "Run ended" on the STATE issue;
 //                                         the job (issue_comment) then releases the claim itself and starts
 //                                         the next queued wake. For a run whose own label removal is refused.
 //                                         K111: the wake that started this run is spent: the job takes
 //                                         `wake` off that issue unless it was set again after the start, or
 //                                         --keep names it (the run asks for one more run on the same issue)
+//                                         --next (run end names the next item): the run puts `wake` on its
+//                                         next ranked item(s) first, and the job starts that one next
 //                                           WAKE-END: OK …       recorded;  WAKE-END: REFUSED …  not recorded
 //
 // The contract (.harness/wake.md):
@@ -72,6 +74,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghClient, ghPages } from './lib.mjs';
+import { guard } from './budget.mjs';
 
 export const WAKE = 'wake';
 export const CLAIM = 'coordinator-running';
@@ -102,6 +105,7 @@ export const STUCK_STOP = 3;         // backstop runs in a row for the same work
 export const CHAIN_STOP = 8;         // hand-off runs in a row with no outside wake between, then pause
 export const USED_MARK = '<!-- wake-start-used -->';   // K057: the run's own "started" comment; it spends the job's receipt
 export const ENDED_MARK = '<!-- wake-run-ended -->';   // K100: the run's own "ended" comment; it releases the claim of every start before it
+export const NEXT_MARK = '<!-- wake-next ';            // + JSON array of issue numbers + ' -->', inside a "Run ended": the run's named next item(s)
 export const KEEP_MARK = '<!-- wake-keep ';            // K111: + JSON array of issue numbers + ' -->', inside a "Run ended": those wakes are not spent
 export const SPENT_MARK = '<!-- wake-spent -->';       // K111: the job's note on an issue whose wake a run spent
 export const START_WINDOW_MIN = 15;  // K057: a label-started run works only within this long of the job's receipt
@@ -177,17 +181,42 @@ export const chainLength = (fires) => {
   for (let i = fires.length - 1; i >= 0; i--) {
     const f = fires[i];
     if (f.via === 'queue' || (f.via === 'backstop' && f.issue != null) || f.via === 'edited') n++;
-    else if (f.via === 'backstop') continue;   // a stale-work run neither extends nor ends a chain
+    else if (f.via === 'backstop' || f.via === 'next') continue;   // a stale-work run, or one a run named as its next, neither extends nor ends a chain
     else break;
   }
   return n;
 };
 
+/** `ended --next`'s value: issue numbers (12 or 12,15), never the STATE issue. null (no --next) names none.
+ *  out: { next: [n] } or { error }. Pure. */
+export function nextArgs(raw, stateNumber = null) {
+  if (raw == null) return { next: [] };
+  const next = String(raw).split(',').map((x) => x.trim()).filter(Boolean).map((x) => (/^#?\d+$/.test(x) ? Number(x.replace('#', '')) : NaN));
+  if (!next.length || next.some((n) => !Number.isInteger(n) || n < 1)) return { error: '--next takes issue numbers (12 or 12,15)' };
+  if (stateNumber != null && next.includes(stateNumber)) return { error: `--next cannot name the STATE issue #${stateNumber}` };
+  return { next: [...new Set(next)] };
+}
+
+/** K118, the usage guard on a run's next item: OK names every one; LOW only top items (a label of `top`, default the
+ *  board's Now and P0); OUT none (the queue waits for the reset). in: { level, items: [{ number, labels: [name] }], top }
+ *  out: { next: [n], held: [n] }. Pure. */
+export const TOP_LABELS = ['Now', 'P0', 'priority:top'];
+export function guardNext({ level = 'OK', items = [], top = TOP_LABELS }) {
+  const ok = (i) => level === 'OK' || (level === 'LOW' && i.labels.some((l) => top.includes(l)));
+  return { next: items.filter(ok).map((i) => i.number), held: items.filter((i) => !ok(i)).map((i) => i.number) };
+}
+
+/** After a run ended: the first open queued wake the run named as its next (via `next`), else the oldest (via `queue`). */
+export function afterRun(open, next = []) {
+  const named = next.find((n) => open.includes(n));
+  return named != null ? { target: named, why: 'the run that ended named its next item', via: 'next' } : { target: open[0], why: 'queued wake after a run ended', via: 'queue' };
+}
+
 /** What this event does. Pure: every input is read before, every effect is done after.
  *  in: { event, label, issue: { number, open, labels, isState } | null, claim, paused, backstopOff,
  *        ledger, queue: [n] (issues stopped for good left out), work: [items], now, cap }
  *  out: { act: fire|release|empty|stuck|pause|stop-item|capped|none, why, target, via, sig, items, clearClaim, last, n } */
-export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false, ended = false, spent = null }) {
+export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false, ended = false, spent = null, next = [] }) {
   // K111: a wake the run that just ended spent (spentWake) is no queued wake: it never starts that run again
   if ((event === 'ended' || event === 'unlabeled') && spent != null) queue = queue.filter((n) => n !== spent);
   const fires = led.filter((e) => e.kind === 'fire');
@@ -219,13 +248,13 @@ export function decide({ event, label, issue = null, claim = false, paused = fal
     if (claim) return { act: 'none', why: 'a claim is still on' };
     if (!queue.length) return { act: 'none', why: 'the run ended and nothing is queued' };
     if (!open.length) return { act: 'none', why: 'the run ended; every queued wake is at its daily cap, so the backstop takes them later' };
-    target = open[0]; why = 'queued wake after a run ended'; via = 'queue';
+    ({ target, why, via } = afterRun(open, next));
   } else if (event === 'ended') {
     // K100: the run posted "Run ended" (wake.mjs ended); the job releases its claim and starts what is queued
     if (!ended) return { act: 'none', why: 'no "Run ended" from an account that may write since the newest start' };
     if (!queue.length) return { act: claim ? 'release' : 'none', why: 'the run ended and nothing is queued', clearClaim: claim };
     if (!open.length) return { act: claim ? 'release' : 'none', why: 'the run ended; every queued wake is at its daily cap, so the backstop takes them later', clearClaim: claim };
-    target = open[0]; why = 'queued wake after a run ended'; via = 'queue';
+    ({ target, why, via } = afterRun(open, next));
   } else if (event === 'schedule') {
     const empties = led.filter((e) => e.kind === 'empty' && (!lastFire || e.at > lastFire.at)).length;
     if (backstopOff || empties >= EMPTY_STOP) return { act: 'none', why: 'the backstop rests until the next run re-arms it' };
@@ -288,6 +317,21 @@ export function keptBy({ ledger: led = [], comments = [], writers = new Set() })
     try { for (const n of (m ? JSON.parse(m[1]) : [])) if (Number.isInteger(n)) out.add(n); } catch { /* a damaged keep keeps nothing */ }
   }
   return [...out];
+}
+
+/** Run end names the next item: the issues the run that ended named as its next (NEXT_MARK in its "Run ended"
+ *  comments, by an account that may write, after the newest start), in the order named. Pure. */
+export function nextBy({ ledger: led = [], comments = [], writers = new Set() }) {
+  const last = led.filter((e) => e.kind === 'fire').at(-1);
+  if (!last) return [];
+  const out = [];
+  for (const c of [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))) {
+    const b = String(c.body || '');
+    if (!writer(c, writers) || !b.startsWith(ENDED_MARK) || !(Date.parse(c.created_at) > last.at)) continue;
+    const m = b.match(/<!-- wake-next (\[[^\]]*\]) -->/);
+    try { for (const n of (m ? JSON.parse(m[1]) : [])) if (Number.isInteger(n) && !out.includes(n)) out.push(n); } catch { /* a damaged mark names nothing */ }
+  }
+  return out;
 }
 
 /** K111: the wake a run spent. The newest start was for issue N (by a label, the queue, a hand-off or by hand); that
@@ -377,7 +421,8 @@ export function payload({ repo, why, target, stateIssue, work = [] }) {
     target != null ? `Woken by #${target}: https://github.com/${repo}/issues/${target}` : 'No single issue: read the queue and the board.',
     ...(work.length ? [`Stale work the backstop saw: ${work.map((n) => `#${n}`).join(' ')} (move each, or record why it waits).`] : []),
     `STATE: https://github.com/${repo}/issues/${stateIssue} (read it first, write it last).`,
-    `Handle every open issue labelled \`${WAKE}\` (remove the label once handled), then remove \`${CLAIM}\` from #${stateIssue} as the very last step (if that is refused, run \`node .harness/tools/wake.mjs ended --repo ${repo}\` instead).`].join('\n');
+    `Handle every open issue labelled \`${WAKE}\` (remove the label once handled), then remove \`${CLAIM}\` from #${stateIssue} as the very last step (if that is refused, run \`node .harness/tools/wake.mjs ended --repo ${repo}\` instead).`,
+    `If ranked work remains on the board and no \`${WAKE}\` is queued, end with \`node .harness/tools/wake.mjs ended --repo ${repo} --next <top ranked open item>\` instead, so the next run starts at once.`].join('\n');
 }
 
 // --- GitHub -----------------------------------------------------------------------------------------
@@ -431,7 +476,7 @@ async function receipts(repo, now = Date.now()) { return ledgerOf(repo, await re
 async function receiptsWithStart(repo, now = Date.now()) {
   const comments = await recentComments(repo, now), writers = await writersOf(repo, comments);
   const led = ledger(comments, { writers });
-  return { led, unanswered: startUnanswered({ ledger: led, comments, writers, now }), ended: runEnded({ ledger: led, comments, writers }), kept: keptBy({ ledger: led, comments, writers }) };
+  return { led, unanswered: startUnanswered({ ledger: led, comments, writers, now }), ended: runEnded({ ledger: led, comments, writers }), kept: keptBy({ ledger: led, comments, writers }), next: nextBy({ ledger: led, comments, writers }) };
 }
 /** K111: when the newest `wake` label was set on this issue (ms), from its events; null when unread. */
 async function wokenAt(repo, n) {
@@ -443,11 +488,17 @@ async function wokenAt(repo, n) {
   } catch { return null; }
 }
 async function recentComments(repo, now = Date.now()) {
-  const since = new Date(now - LEDGER_DAYS * DAY).toISOString();
+  // K118: the listing asks from the start of the day, so its address stays the same all day and each page
+  // GitHub has not changed answers 304 (free of the hourly limit); the exact window is cut here instead
+  const from = now - LEDGER_DAYS * DAY, since = sinceDay(from);
   const max = 200, { items, cut } = await ghPages(gh, `/repos/${repo}/issues/comments?since=${since}&sort=created&direction=asc`, { max });
   if (cut) throw new Error(`more than ${max * 100} comments in ${LEDGER_DAYS} days: the receipts cannot all be read, so no run starts`);
-  return items;
+  return inWindow(items, from);
 }
+/** K118: the start of the UTC day of `ms`, as GitHub's `since` (a stable address all day). Pure. */
+export const sinceDay = (ms) => `${new Date(ms).toISOString().slice(0, 10)}T00:00:00Z`;
+/** K118: the comments last updated at or after `from` (ms), as the exact `since` would have listed them. Pure. */
+export const inWindow = (items, from) => items.filter((c) => !(Date.parse(c?.updated_at) < from));
 /** #98: the STATE issue's own comments from `back` ms before now. Every start's receipt, failed start and "started"
  *  record is written there, and an issue's own listing shows a comment as soon as it exists, while the
  *  repository-wide listing can lag one written seconds ago. So every start decision after a receipt reads this
@@ -484,7 +535,7 @@ export const MOVABLE = (w) => w.kind !== 'draft';
 /** Everything one decision reads. The claim is the label on any open issue, not only on STATE. */
 async function read(repo, { issue, event }) {
   const st = await stateIssue(repo, { open: true });
-  const { led, unanswered, ended, kept } = await receiptsWithStart(repo);
+  const { led, unanswered, ended, kept, next } = await receiptsWithStart(repo);
   const queue = (await pages(`/repos/${repo}/issues?state=open&labels=${WAKE}&sort=created&direction=asc`))
     .filter((i) => i.number !== st.number && !names(i).includes(STOPPED)).map((i) => i.number);
   const labelled = async (l) => (await pages(`/repos/${repo}/issues?state=open&labels=${l}`)).map((i) => i.number);
@@ -500,7 +551,7 @@ async function read(repo, { issue, event }) {
     try { work = (await (await import('./stale.mjs')).scan(repo)).filter((w) => MOVABLE(w) && !stopped.has(w.number) && w.number !== st.number); }
     catch (e) { console.log(`wake: the stale scan failed (${e.message.slice(0, 120)}); counted as no stale work`); }
   }
-  return { st, led, unanswered, ended, kept, queue, it, work, claimed, claim: claimed.length > 0, pausedOn, restingOn, paused: pausedOn.length > 0, backstopOff: restingOn.length > 0 };
+  return { st, led, unanswered, ended, kept, next, queue, it, work, claimed, claim: claimed.length > 0, pausedOn, restingOn, paused: pausedOn.length > 0, backstopOff: restingOn.length > 0 };
 }
 
 async function fire(url, token, text) {
@@ -537,7 +588,7 @@ async function runFire(repo, { event, issue, label }) {
     console.log(`wake: #${spent}'s wake was spent by the run that ended (K111)${off ? '; label taken off' : '; the label could not be taken off'}`);
     if (off) await comment(repo, spent, `${SPENT_MARK}\nThe coordinator run this \`${WAKE}\` started has ended, so the label is off (K111). Set \`${WAKE}\` again when this needs another run.`).catch(() => {});
   }
-  const d = decide({ event, label, issue: s.it, claim: s.claim, paused: s.paused, backstopOff: s.backstopOff, ledger: s.led, queue: s.queue, work: s.work, now: Date.now(), cap: capFrom(process.env.WAKE_DAILY_CAP), unanswered: s.unanswered, ended: s.ended, spent });
+  const d = decide({ event, label, issue: s.it, claim: s.claim, paused: s.paused, backstopOff: s.backstopOff, ledger: s.led, queue: s.queue, work: s.work, now: Date.now(), cap: capFrom(process.env.WAKE_DAILY_CAP), unanswered: s.unanswered, ended: s.ended, spent, next: s.next });
   console.log(`wake: ${d.act}: ${d.why}`);
   const addLabel = (n, l) => gh('POST', `/repos/${repo}/issues/${n}/labels`, { labels: [l] });
   if (d.act === 'empty') {
@@ -892,13 +943,41 @@ async function main() {
     if (!st) return refuse('there is no open STATE issue');
     const keep = argv.includes('--keep') ? String(opt('--keep') ?? '').split(',').map((x) => Number(x.trim())) : [];
     if (keep.some((n) => !Number.isInteger(n) || n < 1)) return refuse('--keep takes issue numbers (12 or 12,15)');
+    const asked = nextArgs(argv.includes('--next') ? (opt('--next') ?? '') : null, st.number);
+    if (asked.error) return refuse(asked.error);
+    // run end names the next item: `wake` goes on first, so the job's "Run ended" decision sees it queued
+    const next = [], read = [];
+    for (const n of asked.next) {
+      let i;
+      try { i = await gh('GET', `/repos/${repo}/issues/${n}`); } catch (e) { console.log(`wake: #${n} could not be read (${String(e.message).slice(0, 100)}); not named next`); continue; }
+      if (i.state !== 'open') { console.log(`wake: #${n} is closed; not named next`); continue; }
+      if (names(i).includes(STOPPED)) { console.log(`wake: #${n} carries ${STOPPED}; skipped (a person lifts that)`); continue; }
+      read.push(i);
+    }
+    // K118: the usage guard (budget.mjs): near a limit only top items are named; at OUT none, the queue waits for the reset
+    let level = 'OK';
+    if (read.length) {
+      let core = null;
+      try { core = (await gh('GET', '/rate_limit'))?.resources?.core ?? null; } catch { /* unread counts as LOW */ }
+      const g = guard({ core });
+      level = g.level;
+      if (level !== 'OK') console.log(`wake: usage guard ${level}${g.reasons.length ? ` (${g.reasons.join('; ')})` : ''}`);
+    }
+    const top = (process.env.WAKE_TOP_LABELS || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const gn = guardNext({ level, items: read.map((i) => ({ number: i.number, labels: names(i) })), top: top.length ? top : TOP_LABELS });
+    if (gn.held.length) console.log(`wake: not named next while the guard is ${level}: ${gn.held.map((n) => `#${n}`).join(' ')} (left for a later run)`);
+    for (const n of gn.next) {
+      const i = read.find((x) => x.number === n);
+      try { if (!names(i).includes(WAKE)) await gh('POST', `/repos/${repo}/issues/${n}/labels`, { labels: [WAKE] }); next.push(n); }
+      catch (e) { console.log(`wake: \`${WAKE}\` could not be put on #${n} (${String(e.message).slice(0, 100)}); not named next`); }
+    }
     let mine;
-    try { mine = await gh('POST', `/repos/${repo}/issues/${st.number}/comments`, { body: `${ENDED_MARK}\nRun ended.${keep.length ? `\n${KEEP_MARK}${JSON.stringify(keep)} -->\nKept woken: ${keep.map((n) => `#${n}`).join(' ')}.` : ''}` }); }
+    try { mine = await gh('POST', `/repos/${repo}/issues/${st.number}/comments`, { body: `${ENDED_MARK}\nRun ended.${keep.length ? `\n${KEEP_MARK}${JSON.stringify(keep)} -->\nKept woken: ${keep.map((n) => `#${n}`).join(' ')}.` : ''}${next.length ? `\n${NEXT_MARK}${JSON.stringify(next)} -->\nNext: ${next.map((n) => `#${n}`).join(' ')}.` : ''}` }); }
     catch (e) { return refuse(`the end could not be recorded on #${st.number} (${String(e.message).slice(0, 120)})`); }
     let counts = false;
     try { counts = !!mine?.id && writer(mine, await writersOf(repo, [mine])); } catch { /* unread: not a record that counts */ }
     if (!counts) return refuse(`the end was posted on #${st.number} by an account that may not write, so it releases nothing`);
-    console.log(`WAKE-END: OK — recorded on #${st.number}; the job releases the claim and starts the next queued wake`);
+    console.log(`WAKE-END: OK — recorded on #${st.number}; the job releases the claim and starts the next queued wake${next.length ? `; next: ${next.map((n) => `#${n}`).join(' ')}` : ''}`);
     return;
   }
   if (cmd === 'status') {

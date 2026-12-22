@@ -30,9 +30,10 @@
   `.env*` reads and edits to the settings file itself; a session never edits its own settings.
 - **A15 Cloud threads load instructions, not settings.** A Claude Projects cloud thread loads
   `CLAUDE.md` with its imports and `.claude/rules/`, but not a repository's `.claude/settings.json`
-  (identity env, allow and deny rules, attribution), hooks, skills or `.mcp.json`, with one repository
-  or several. So identity comes from `git config` in each clone before the first commit, and a thread
-  never re-authors a commit. What must not be skipped is enforced where no session can skip it:
+  (identity env, allow and deny rules, attribution), hooks or `.mcp.json`, and may not load its
+  skills, with one repository or several. So identity comes from `git config` in each clone before the
+  first commit, and a thread never re-authors a commit. What must not be skipped is enforced where no
+  session can skip it:
   rulesets, required checks and the hands App's workflows (the scrubber, `harness-guard`). Every
   project copies the standing approvals from `standing-approvals.md` into its instructions. A refused
   routine command is a settings fault: the coordinator fixes its cause (an allow rule or a plugin the
