@@ -40,6 +40,11 @@
 //                    Not a list item: one Ops board row `state:<owner/name>`, ✅ once the issue is
 //                    rewritten. A repository with no such issue, or with no merge since, has no row;
 //                    an issue already listed as a stale wait record keeps that one row
+// `report` also lists, in the same issue, the workflows that look like dead weight (K135): every run of the last
+// 14 days skipped, or a file older than that which has never run (a dispatch-only one is never said to). Kit-managed
+// files are left out: the project cannot edit them (idleWorkflows). Needs actions: read; without
+// it that part is left out and said in the log.
+//
 // The data: the object `stale` in .harness/profile.json, or the file --config names (the same object at
 // its top level, for a repository without a profile), then the Actions variables HARNESS_STALE_PR_DAYS,
 // _CONFLICT_DAYS, _INBOX_DAYS, _CARD_DAYS (days; kept from 0.13). The object:
@@ -60,7 +65,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseInbox, WAKE_BRANCHES } from './inbox.mjs';
-import { parseYaml, ghClient, ghPages } from './lib.mjs';
+import { parseYaml, triggers, ghClient, ghPages } from './lib.mjs';
 import { TOPICS, raise, resolveKey, store, telegram, opsBoard, localTime } from './notify.mjs';
 
 export const MARKER = '<!-- harness-stale -->';
@@ -188,13 +193,17 @@ export function select(cands, now = Date.now(), s = settings()) {
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').replace(/[|[\]`<>]/g, (c) => `\\${c}`).replace(/@/g, '@​').trim().slice(0, 120);
 
 /** The body: the list, then the thresholds. */
-export function render(items, { s = settings() } = {}) {
+export function render(items, { s = settings(), idle = [] } = {}) {
   const lines = [MARKER, 'Open work with no commit, comment or change past its threshold (C15, no silent stall), listed once a day.',
     `Resume each item, or close or park it with a one-line reason. Nothing here goes to the owner (K038); with the Ops board each item is also a row there. This issue updates in place and closes when the list is empty.`, ''];
   if (items.length) {
     lines.push('| Item | Kind | Idle | Threshold |', '|---|---|---|---|');
     for (const i of items) lines.push(`| [#${i.number}](${i.url}) ${clean(i.title)} | ${i.kind} | ${idleText(i.hours)} | ${i.limit} h |`);
   } else lines.push('Nothing is stale.');
+  if (idle.length) {
+    lines.push('', 'Workflows to check: each runs nothing. Fix its trigger or condition, or remove it.', '', '| Workflow | Why |', '|---|---|');
+    for (const w of idle) lines.push(`| \`${w.file}\` | ${w.why} |`);
+  }
   const h = s.hours;
   lines.push('', `Thresholds in hours: PRs ${h.pr}, conflicted PRs ${h.conflict}, inbox queued or working ${h.inbox}, \`card\` and \`risk:*\` issues ${h.card}`
     + `${s.initiativeLabels.length ? `, initiatives (${s.initiativeLabels.map((l) => `\`${l}\``).join(', ')}) ${h.initiative}` : ''}${s.waitLabels.length ? `, wait records (${s.waitLabels.map((l) => `\`${l}\``).join(', ')}) ${h.wait}` : ''}. Watching: ${s.watch.join(', ')}.`, '');
@@ -306,16 +315,18 @@ async function quietClose(st, tg, keep, alerts, errors) {
  *  next run (notify.mjs boardSync); GH_TOKEN must be able to write the board's repository. */
 export async function report(repo, now = Date.now(), s = settings(loadData())) {
   const items = await scan(repo, now, s);
+  let idle = [];
+  try { idle = await idleWorkflows(repo, now); } catch (e) { console.log(`stale: workflow runs not checked (${e.message})`); }
   const issue = await findTracking(repo);
-  const body = render(items, { s });
+  const body = render(items, { s, idle });
   let target = issue;
-  if (!items.length) {
+  if (!items.length && !idle.length) {
     if (issue && issue.state === 'open') { await api('PATCH', `/repos/${repo}/issues/${issue.number}`, { body, state: 'closed', state_reason: 'completed' }); console.log(`stale: nothing stale; closed #${issue.number}`); }
     else console.log('stale: nothing stale');
   } else {
     if (!issue) target = await api('POST', `/repos/${repo}/issues`, { title: TITLE, body });
     else if (issue.state !== 'open' || issue.body !== body) target = await api('PATCH', `/repos/${repo}/issues/${issue.number}`, { body, ...(issue.state !== 'open' ? { state: 'open' } : {}) });
-    console.log(`stale: ${items.length} item(s) listed in ${target.html_url}`);
+    console.log(`stale: ${items.length} item(s) and ${idle.length} idle workflow(s) listed in ${target.html_url}`);
   }
   const st = store(process.env.ALERTS_STORE || `github:${repo}`), tg = telegram(), board = opsBoard();
   const alerts = {}, errors = [];
@@ -346,7 +357,39 @@ export async function report(repo, now = Date.now(), s = settings(loadData())) {
   } catch (e) { errors.push(e); alerts[stateKey(repo)] = 'failed'; }
   for (const [k, v] of Object.entries(alerts)) console.log(`stale: alert ${k} ${v}`);
   if (errors.length) throw errors[0];
-  return { items, issue: target?.number ?? null, state, alerts, alert: Object.values(alerts).join(',') || 'none' };
+  return { items, idle, issue: target?.number ?? null, state, alerts, alert: Object.values(alerts).join(',') || 'none' };
+}
+
+// --- workflows that run nothing (K135) -----------------------------------------------------------------
+export const IDLE_DAYS = 14;
+// kit jobs whose condition skips them whenever there is nothing to do: skipped is their healthy state
+const SKIPS_BY_DESIGN = /\/harness-(scrub|rerun|inbox|wake)\.ya?ml$/;
+
+/** The active workflows whose runs of the last IDLE_DAYS were all skipped, and those that have never run
+ * though GitHub has known them that long and something but a person starts them. One call each, over the newest
+ * 100 runs. A file the kit's lock lists is the kit's, never listed. */
+export async function idleWorkflows(repo, now = Date.now()) {
+  const out = [], since = now - IDLE_DAYS * 86400000;
+  const list = (await api('GET', `/repos/${repo}/actions/workflows?per_page=100`)).workflows || [];
+  const textOf = async (path) => {
+    try { return Buffer.from((await api('GET', `/repos/${repo}/contents/${path}`)).content || '', 'base64').toString('utf8'); } catch (e) { if (/answered 404/.test(e.message)) return null; throw e; }
+  };
+  // no lock (a repository that installs no kit) manages nothing; one that cannot be read stops the whole list
+  const locked = JSON.parse((await textOf('.harness/kit.lock.json')) || '{}').files || {};
+  for (const w of list) {
+    if (w.state !== 'active' || !/^\.github\/workflows\/[^/]+\.ya?ml$/.test(w.path || '') || w.path in locked || SKIPS_BY_DESIGN.test(w.path)) continue;
+    const runs = (await api('GET', `/repos/${repo}/actions/workflows/${w.id}/runs?per_page=100`)).workflow_runs || [];
+    const recent = runs.filter((r) => Date.parse(r.created_at) >= since);
+    const why = !runs.length ? (Date.parse(w.created_at) < since ? 'it has never run' : null)
+      : recent.length && recent.every((r) => r.conclusion === 'skipped') ? `every run of the last ${IDLE_DAYS} days was skipped` : null;
+    if (!why) continue;
+    // GitHub still lists a workflow whose file is gone
+    const text = await textOf(w.path);
+    if (text === null) continue;
+    if (!runs.length && triggers(parseYaml(text)).every((t) => t === 'workflow_dispatch' || t === 'workflow_call')) continue;
+    out.push({ file: w.path.split('/').pop(), why });
+  }
+  return out;
 }
 
 // --- missed scheduled runs ----------------------------------------------------------------------------

@@ -51,15 +51,16 @@
   branch admits only fixes.
 - **C14 Failure handling.** A refused command or safety refusal is a finding: report the exact command;
   never retry, reword or route around it. Name a missing repo, secret or tool, never mock or swap it,
-  and finish the rest. Three failures in a row on one step (PR rounds: C24) or a spent turn budget →
-  STOPPED with what is complete.
+  and finish the rest. Three failures in a row on one step: change the approach (PR rounds: C24);
+  STOPPED, with what is complete, only when that fails too or the turn budget is spent.
 - **C15 Stale work.** Green unmerged PRs, conflicts and quiet cards are listed regularly; each resumes
   or STOPS.
 
 ## Canon
 
-- **C16 Handover.** The note carries `RESULT · PR · CI · CHANGED · VERIFIED` (each behaviour → its
-  check) `· FINDINGS · NEXT`.
+- **C16 Handover.** A closing note that ships a change adds `PR`, `CI` and `VERIFIED` (each behaviour
+  → its check) to C03's; a handover (C04, C29) carries `RESULT · PR · CI · CHANGED · VERIFIED ·
+  FINDINGS · NEXT`.
 - **C17 One home per fact.** Decisions are append-only; volatile state lives only in the state file;
   generated files are never hand-edited; only the owner raises the cap on always-loaded text.
 - **C18 Ratchet.** A correction lands in its narrowest home, global only when it recurs; an owner's
@@ -76,7 +77,7 @@
 ## Finishing and waiting
 
 - **C20 Finish line.** A coordinator finishes its batch (fixes, reviews, merges, dependent cards);
-  ready cards start now, a thread each (C32).
+  its ready cards start, within C32's limit.
 - **C21 Full handoff.** CI read → current commit reviewed → merge or auto-merge → card closed →
   coordinator told → batch continues.
 - **C22 Wait record.** A waiting card records the condition, who acts next, what wakes it, its owner,
@@ -97,9 +98,10 @@
   its wakes and subscriptions (C23) and ends `STOPPED — handed over (C29)`. The coordinator continues
   the card in a fresh thread, never the old one; a coordinator hands over on its state issue and starts
   its successor first.
-- **C32 Hill climb.** No project idles: a finished card starts its project's next ranked backlog item at
-  once, swarmed; the finish starts it, never a timer. Near a usage, minutes, API, build or runner limit,
-  only top items run, with an Ops-board alert (O10, O13); C13, C29, O19 hold.
+- **C32 Next work.** After a card, only what the owner's current plan ranks starts, within its thread
+  limit; no timer, audit or refill makes work, and an idle project is fine. Security, backups and real
+  breakages go on. Near a usage, minutes, API, build or runner limit, only top items run, with an
+  Ops-board alert (O10, O13); C13, C29, O19 hold.
 
 ## Finishing work
 

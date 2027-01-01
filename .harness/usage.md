@@ -54,8 +54,36 @@ thread; the price is its proxy, and M2 below turns it into points of the week.
 | What goes wrong | Do |
 |---|---|
 | The session's safety check refuses to start the paging worker | a finding (C14): record the exact call, never page by another road; leave this project out (O03) and name its rows "not measured" |
+| Run from a project chat, `next` exits 3 ("no list_threads result found") | it reads records only in a thread: measure from a small thread on the cheap model |
 | `next` says no list_threads result was found | the worker skipped step 1's first call: start it again with the same brief |
 | A list_events call errors for one thread (not found, no access) | leave that thread out and name it under "not read" in the posted table |
 | `next` keeps printing the same call | the saved result was not written: run that one call yourself, then `next` again; after three, leave the thread out and name it |
 | The table's price is far from what the allowance page shows | name the gap; a thread the worker missed, or work outside cloud threads (a laptop, Cowork), is not in the records |
 | The window is wider than one day | start the worker with the earlier `--from`; `table --to` cuts the end |
+
+## Files no thread opened (on demand, K125, K138)
+
+When the owner's plan asks, a coordinator lists, for the month before, every Markdown file of its clones that
+none of its last 20 threads opened. Plain code (`opened.mjs`) makes the list; the paging worker only fetches pages.
+Always-loaded files are left out (every thread has them), and so is `docs/project-instructions.md` (K123); decision records are counted, never listed; a kit file
+opened in any copy is opened. It is a list of candidates, not a delete: a file in three lists in a row is a candidate
+for the next change that touches it, and an owner rule, a gate or a security rule is never removed for it.
+
+1. Start one paging worker (Agent tool, `model: "haiku"`, low effort, in the background) with this brief, the
+   month filled in: "Read-only paging worker. Load `mcp__hearthbot__list_threads` and
+   `mcp__claude-code-remote__list_events`. Call list_threads with since=`<from>`, limit 100, following next_cursor.
+   Then loop: run `node .harness/tools/opened.mjs next --from <from> --to <to>`; make every list_events call it
+   prints, exactly as printed, in parallel, ignoring what comes back; stop when it prints DONE or after 40 rounds.
+   Reply in 5 lines: rounds, calls, DONE or not, session ids that errored." Check: the worker's reply says DONE.
+2. Make the list, with last month's as previous: `node .harness/tools/opened.mjs list --from <from> --to <to> --repo <each clone> --previous <last list.json> --json > opened-<month>.json`,
+   then the same with `--md`. Check: its second line reads "Read: 20 thread(s)" (or every thread of the month when
+   fewer) and names any thread that stopped at the page cap.
+3. Post the Markdown on the card that keeps these lists (Platform's is roadmap#258):
+   `gh issue comment <number> --repo <owner/name> --body-file <md>`. Keep the JSON in the project's shared folder
+   (`opened/<month>.json`) for next month's `--previous`. Check: the comment shows the table and the window.
+
+| What goes wrong | Do |
+|---|---|
+| `next` repeats the same call | the result was not saved where `opened.mjs` reads it: run that call yourself, then `next` again; after three, leave the thread out and name it |
+| a thread stops at the page cap | name it as the list does; raise `--pages` only for that month |
+| last month's JSON is missing | run without `--previous`: "Lists in a row" then starts at 1 |

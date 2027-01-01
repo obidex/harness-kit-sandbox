@@ -2,7 +2,11 @@
 // decisions — one file per decision (K052, .harness/decisions.md). No dependencies.
 //
 //   node .harness/tools/decisions.mjs check [--root <dir>] [--log <path>]   exit 1 if the register broke a rule
-//   node .harness/tools/decisions.mjs next  [--root <dir>] [--log <path>]   print the next free ID
+//   node .harness/tools/decisions.mjs next  [--root <dir>] [--log <path>] [--repo owner/name] [--offline]
+//        print the next free ID: above this copy's register and above every number an open pull request adds or an
+//        open issue or pull request names in its title or text (K122), so two threads stop taking one number.
+//        --repo: else the profile's `project.repo`, else the `origin` remote. Where GitHub cannot be read it still
+//        prints the number this copy gives, and says on stderr that open work was not looked at. `new` does the same.
 //   node .harness/tools/decisions.mjs new --supersedes <ID>[,<ID>] [--commits <sha>[,<sha>]] [--title "…"] [--date YYYY-MM-DD]
 //        write the next free file as a new decision that points to the one it replaces (K079): the way to
 //        change a written decision. --commits names the commits that already changed it, so the audit's C17
@@ -29,9 +33,10 @@
 //   series that names both the decision and that commit's SHA (`recordedEdit`), as `new --commits` writes.
 
 import { readFileSync, existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { plainFail } from './lib.mjs';
+import { plainFail, ghClient } from './lib.mjs';
 
 export const FOLDER = 'decisions';
 const ID = /^([A-Z]{1,3})(\d{3,5})$/;
@@ -86,6 +91,46 @@ export function nextId({ log = '', files = {} }) {
   const last = ids.reduce((a, b) => (num(b) > num(a) ? b : a));
   const width = Math.max(...ids.map((x) => x.match(ID)[2].length));
   return `${pre(last)}${String(num(last) + 1).padStart(width, '0')}`;
+}
+
+const NEAR = 50;   // a number further than this above the register is a typo or another series, not a claim
+/** The numbers open work has claimed (K122): `added`, the paths open pull requests add; `texts`, the titles and
+ *  bodies of open issues and pull requests. Only the register's own letters, above its top and near it. */
+export function claimed({ log = '', files = {}, folder = FOLDER }, { added = [], texts = [] } = {}) {
+  const next = nextId({ log, files });
+  if (!next) return [];
+  const free = (id) => ID.test(id) && pre(id) === pre(next) && id.match(ID)[2].length === next.match(ID)[2].length && num(id) >= num(next) && num(id) < num(next) + NEAR;
+  const paths = added.filter((p) => p.startsWith(`${folder}/`)).map((p) => p.slice(folder.length + 1).replace(/\.md$/, ''));
+  const named = texts.flatMap((t) => String(t || '').match(new RegExp(`\\b${pre(next)}\\d{3,5}\\b`, 'g')) || []);
+  return [...new Set([...paths, ...named].filter(free))].sort((a, b) => num(a) - num(b));
+}
+
+/** What open work claims, read from GitHub through `call(method, path)`: one listing of the open issues and pull
+ *  requests (300 at most) and the files of the 40 newest pull requests. */
+export async function openWork(call, repo) {
+  const items = [];
+  const own = (i) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(i.author_association) || i.user?.type === 'Bot';   // a stranger's text claims nothing
+  for (let page = 1; page <= 3; page++) {
+    const got = await call('GET', `/repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=100&page=${page}`);
+    if (!Array.isArray(got)) throw new Error('GitHub answered no list');
+    items.push(...got.filter(own));
+    if (got.length < 100) break;
+  }
+  const added = [];
+  for (const pr of items.filter((i) => i.pull_request).slice(0, 40)) {
+    const got = await call('GET', `/repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+    if (Array.isArray(got)) added.push(...got.filter((f) => f.status !== 'removed').map((f) => String(f.filename)));
+  }
+  return { added, texts: items.flatMap((i) => [i.title, i.body]) };
+}
+
+/** The repository to ask: the one given, the profile's `project.repo`, or the `origin` remote on GitHub. */
+export function repoOf(root, given) {
+  const ok = (r) => (/^[\w.-]+\/[\w.-]+$/.test(String(r || '')) ? r : null);
+  if (given) return ok(given);
+  try { const r = ok(JSON.parse(readFileSync(join(root, '.harness/profile.json'), 'utf8'))?.project?.repo); if (r) return r; } catch { /* no profile */ }
+  const url = spawnSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).stdout || '';
+  return ok((url.trim().match(/github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/) || [])[1]);
 }
 
 /** The lines a unified diff (one commit, `git show --format= -p`) takes out of `logFile` and the text of each
@@ -176,19 +221,40 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
   const root = resolve(opt('--root') || '.');
   const reg = load(root, opt('--log'));
+  // the next number, past what open work already took; a copy that cannot ask GitHub says so and goes on
+  const free = async () => {
+    const id = nextId(reg);
+    if (!id || argv.includes('--offline')) return id;
+    const repo = repoOf(root, opt('--repo'));
+    try {
+      if (!repo) throw new Error('no GitHub repository known here (--repo owner/name)');
+      const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+      if (!token) throw new Error('no GH_TOKEN');
+      const taken = claimed(reg, await openWork(ghClient('harness-decisions', { token: () => token }), repo));
+      if (!taken.length) return id;
+      const after = nextId({ log: reg.log, files: { ...reg.files, ...Object.fromEntries(taken.map((x) => [`${x}.md`, ''])) } });
+      console.error(`decisions: open work in ${repo} already names ${taken.join(', ')}`);
+      return after;
+    } catch (e) {
+      console.error(`decisions: open pull requests and issues were not looked at (${String(e.message).slice(0, 160)}); ${id} is free in this copy only`);
+      return id;
+    }
+  };
+  // loaded only here: the pre-commit hook and other small sets carry this file without inbox.mjs
+  if (['next', 'new'].includes(cmd) && !argv.includes('--offline')) (await import('./inbox.mjs')).viaProxy();
   if (cmd === 'check') {
     const p = problems(reg);
     for (const x of p) console.log(`decisions: FAIL ${x}`);
     if (p.length) { plainFail('decisions', `${p[0]}${p.length > 1 ? ` (and ${p.length - 1} more)` : ''}`); process.exit(1); }
     console.log(`decisions: OK · ${logIds(reg.log).length} in ${reg.logFile} (closed), ${Object.keys(reg.files).length} in ${reg.folder}/`);
   } else if (cmd === 'next') {
-    const id = nextId(reg);
+    const id = await free();
     if (!id) { console.error(`decisions: no decision yet in ${reg.logFile} or ${reg.folder}/, so the first ID is the project's to choose`); process.exit(1); }
     console.log(id);
   } else if (cmd === 'new') {
     const list = (n) => String(opt(n) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const supersedes = list('--supersedes'), commits = list('--commits');
-    const id = nextId(reg);
+    const id = await free();
     if (!id) { console.error(`decisions: no decision yet in ${reg.logFile} or ${reg.folder}/, so the first ID is the project's to choose`); process.exit(1); }
     const bad = supersedes.filter((x) => !ID.test(x) || !(logIds(reg.log).includes(x) || reg.files[`${x}.md`] !== undefined));
     if (bad.length) { console.error(`decisions: ${bad.join(', ')} is no decision of this register`); process.exit(1); }

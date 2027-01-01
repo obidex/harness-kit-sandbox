@@ -26,10 +26,24 @@
 // fails (GitHub down, a listing past the page cap) is a warning, not a red check on a change that is
 // fine. Such a run may pass without its sweep, so it never anchors the next sweep's window: a run from an
 // issue or a comment does, and it fails when its sweep fails, so the next one sweeps the same window.
+//
+// A clean body takes no runner (K120): the workflow's job condition is GATE, built from HINTS below, and
+// this file strips nothing from a text that holds none of them, so the condition can never miss a body
+// this file would change. A new pattern needs its words in HINTS, or it strips nothing at all.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ghClient, ghPages } from './lib.mjs';
+
+/** The words a text must hold, in any case, before anything is stripped from it: one group whole (K120). The
+ *  workflow's job condition is made from the same list, so a body without them never takes a runner. */
+export const HINTS = Object.freeze([['claude.ai'], ['noreply@anthropic.com'], ['claude-session:'], ['generated', 'claude']]);
+/** May this text hold something to strip? Read exactly as GitHub's contains() reads it: ignoring case. */
+export const mayHold = (text) => { const t = String(text).toLowerCase(); return HINTS.some((g) => g.every((w) => t.includes(w))); };
+/** The body an event names, as a workflow expression. A review without words falls through to its pull request's body. */
+const BODY = '(github.event.comment.body || github.event.review.body || github.event.issue.body || github.event.pull_request.body)';
+/** The job condition of harness-scrub.yml, word for word (test-scrub holds them equal). */
+export const GATE = `github.actor != 'github-actions[bot]' && (${HINTS.map((g) => { const c = g.map((w) => `contains(${BODY}, '${w}')`).join(' && '); return g.length > 1 ? `(${c})` : c; }).join(' || ')})`;
 
 // Line-level: only a footer- or trailer-shaped line goes, never a sentence that merely mentions it.
 const GENERATED = /^[ \t]*(?:[^\w\s]{1,4}[ \t]{0,4})?[_*]{0,2}[ \t]{0,4}generated[ \t]{1,4}(?:by|with)[ \t]{1,4}\[?claude[ \t_-]{0,2}code\b/i;
@@ -53,7 +67,7 @@ function unlink(line) {
 
 /** The text without Claude attribution. Returns the input unchanged when there is none. */
 export function scrub(text) {
-  if (typeof text !== 'string' || !text) return text;
+  if (typeof text !== 'string' || !text || !mayHold(text)) return text;
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const out = [];
   let fence = null, removed = false;
@@ -81,7 +95,7 @@ export function scrub(text) {
  * Used by guard.mjs `pr-body`, the merge gate (K044).
  */
 export function footerLines(text) {
-  if (typeof text !== 'string' || !text) return [];
+  if (typeof text !== 'string' || !text || !mayHold(text)) return [];
   const found = [];
   let fence = null;
   for (const line of text.split(/\r?\n/)) {
@@ -242,7 +256,7 @@ async function sweepRun() {
   if (!repo || !process.env.GITHUB_RUN_ID) return;
   let runs = [];
   if (file) {
-    try { runs = (await api('GET', `/repos/${repo}/actions/workflows/${encodeURIComponent(file)}/runs?per_page=100`)).workflow_runs; }
+    try { runs = (await api('GET', `/repos/${repo}/actions/workflows/${encodeURIComponent(file)}/runs?status=success&per_page=100`)).workflow_runs; }   // most runs are skipped now (K120): only the green ones, or the page would hold none
     catch (e) { console.log(`::warning::scrub: could not read this workflow's runs (${e.message.slice(0, 120)}); sweeping the last day`); }
   }
   // when this workflow file last changed: runs before it ran another file (a kit update), so they anchor nothing

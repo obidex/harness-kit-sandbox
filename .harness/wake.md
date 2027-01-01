@@ -4,6 +4,7 @@
 > for it, one fresh session at a time, under caps nobody resets. Tool: `tools/wake.mjs`; workflow:
 > `templates/workflows/harness-wake.yml`. K056: a session that hands work to another project starts
 > that project's run itself ("Hand-off between projects").
+> K127: a project may start every run from inside instead, with no job and no held thread ("One start path").
 
 Each run is short and fresh: it starts on an event, reads the state, acts, writes the state, and ends.
 
@@ -27,15 +28,18 @@ Each run is short and fresh: it starts on an event, reads the state, acts, write
    run that died without "Run ended") spends nothing. Setting a label already on gives no event: to
    wake an issue again, remove `wake` and set it. A run that finds its issue waiting on other work
    simply ends; the next run is never started for the same thing.
-   **Run end names the next item (C32).** The finish event starts the next run: a run that leaves ranked work on its
-   board and no `wake` queued ends with `wake.mjs ended --repo <repository> --next <n>` (its top ranked open
+   A request filed by hand is labelled and started by the receiver's own `harness-inbox` job (`via: inbox`,
+   K120, `inbox.md`), which counts as the label, never as a start by hand.
+   **Run end names the next item (C32).** A run that leaves work the owner's current plan ranks, and no `wake`
+   queued, ends with `wake.mjs ended --repo <repository> --next <n>` (its top planned open
    item; `12,15` names more, in order). That puts `wake` on each named open issue first (a `wake-stopped` one is
    skipped, never the STATE issue), then posts "Run ended" with a `<!-- wake-next [n] -->` mark, and the job
    starts the first named item that is queued and under its caps, ahead of older wakes (`via: next`). Such runs
    neither extend nor end a chain, so continuous work is not paused by the chain stop; it stays bounded by the
    daily cap a repository, the per-issue caps and the stop for good. The usage guard (`budget.mjs`, K118,
    `github-budget.md`) holds it near a limit: when GitHub's hourly budget is low only top items (Now, P0;
-   `WAKE_TOP_LABELS`) are named, when it is used up none, and the queue waits for the reset.
+   `WAKE_TOP_LABELS`) are named, when it is used up none, and the queue waits for the reset. A run that has the
+   status feed adds it (`--feed <status.json>` or `--feed-git <clone>`): its allowances and runners count too.
 4. **The receipt.** Before firing, the job posts a receipt comment on the STATE issue; the caps count
    receipts, so no run starts uncounted. Then it fires the project's scheduled task (`/fire`) and posts
    the session link on the STATE issue and the woken issue. A failed fire is marked failed, releases
@@ -102,6 +106,9 @@ still labelled `wake`; a dead run's claim; C15 stale work other than draft pull 
 
 ## Hand-off between projects (K056)
 
+News, answers and work the owner has just asked for go by message between the main chats and need no hand-off (K131,
+`inbox.md` "Messages first"). What follows is for an `inbox` issue, and for a session whose project cannot send.
+
 **Whoever finishes something another project waits on starts that project's coordinator run in the
 same turn**: an inbox request sent, answered or blocked, a blocker closed, an action proven.
 
@@ -162,6 +169,82 @@ its failed starts add up to `wake-paused`; a hand-off then only queues until a p
 
 **Not for** events no session causes (a person's tap, a job without AI): those stay with the label.
 
+## One start path (K127): the run task starts itself
+
+**Why.** A GitHub job cannot start an in-project scheduled task; only a session can (`fire_trigger`). Start paths that
+needed a long-lived thread holding a wake channel lost every start each time that thread was resolved or cut off, and
+a label start needs a trigger the owner saves by hand. A run of an in-project task is itself a session, so it can start
+the next run, and a task a session creates can carry its own clock.
+
+**How.** One in-project scheduled task per project, named in `.github/wake.json` `runTask`, a new session at each run:
+
+- **Its own clock:** every 3 hours (cron `m */3 * * *`, any minute). A clock start with nothing to do costs one short
+  session (clone, one script, resolve), at most 8 a day.
+- **The run before it** chains the next itself (`wake.mjs ended --chain`, below) when work is left.
+- **Any other session** starts it by the hand-off (`wake.mjs handoff`, then `fire_trigger` on `runTask`), unchanged.
+
+**The gate, the first step of every run:** `node .harness/tools/wake.mjs gate --repo <owner/name>
+[--inbox-repos <owner/name>,…]`. Its last line:
+
+| Line | When | The run |
+| --- | --- | --- |
+| `WAKE-GATE: START <why>` | an ask no run took yet: a start receipt (the job's, a hand-off's, a chain's) newer than the last run start and under 5 hours old (with no age limit when that run never ended); an open `wake` item (not `wake-stopped`) labelled after the last run start, kept by its end, or left by a run that never ended; a queued `inbox` request 30 minutes old that no run started after | goes on; the gate wrote "Run started" on the STATE issue, which spends the ask (of two gates at once the older record wins) |
+| `WAKE-GATE: NOTHING <why>` | a run started under 2 hours ago and wrote no "Run ended" (it reads the queue, and its end chains the next); the daily cap; nothing asked | writes nothing anywhere, resolves its thread, ends |
+| `WAKE-GATE: OFF <why>` | `wake-paused` is on | the same as NOTHING |
+| `WAKE-GATE: FAILED <why>` (exit 1) | any read failed (a 403, an outage, a cut-off listing): never a quiet NOTHING | tells the coordinator in one line, resolves, ends |
+
+A run start is the gate's "Run started" (the mark `started` writes) or the project's own first comment on the STATE
+issue, named as `"startMark"` in `.github/wake.json` (the text it starts with); "Run ended" is `wake.mjs ended`'s mark.
+Only comments by an account that may write count (K065). The windows fit the 3-hour clock: **live 120 minutes** (under
+the clock, so a run that died never hides more than one clock start), **ask 300 minutes** (live plus one clock
+period, so an ask written early in a run that hid one clock start is still seen at the next), and no age limit for an ask
+written after the start of a run that never ended (it may have hidden a clock start), **inbox 30 minutes**. A `wake` item or a request is state, not
+an ask, so it has no age limit: one run takes it, and it asks again only when it is woken again (K111's spent wake). A run
+still going after 2 hours no longer counts as on, so a clock start may run beside it: keep runs short.
+
+**The chain, the last step:** `node .harness/tools/wake.mjs ended --repo <owner/name> [--next <n>] [--keep <n>] --chain`
+(or `ended` and then `wake.mjs next --repo <owner/name>`). It posts "Run ended" as before, then takes the job's own
+decision on "Run ended" (K100, K111, K118) itself, with every cap and stop: the daily and per-issue caps, a stop for good,
+the failed-start pause, and the chain stop for queue starts (a named next item neither extends nor ends a chain). The
+chain stop counts only links of the last 24 hours after the last outside start: a gate start that no chain receipt
+asked for (a clock start, a hand-off, a person's `wake`) marks its "Run started" so and breaks a chain, as an outside
+wake does for the job; a `wake` set while a run is on is counted as a link, since it cannot be told from the run's own. It
+chains a named next or kept item, a `wake` set while the run was on, or a start some session asked for while the run was
+on (a hand-off the run's own gate turned away); a `wake` the run saw at its start and left is spent. A session sets no
+stop: where the job would pause or stop an item, the chain only ends and the clock takes the rest. Its last line:
+
+- `WAKE-NEXT: START <trig id> …`: a receipt is written (a hand-off receipt marked `chain`, counted in every cap) and
+  `wake` is on the item. Call `fire_trigger` once with that id and no text, never twice. If the call is refused, run the
+  `handoff … --failed "<the error>"` line it prints (it releases the start and leaves `wake` on the item).
+- `WAKE-NEXT: NOTHING …`: no chain (nothing waits, a cap, a stop, already chained, no `runTask`, or a repository that
+  starts by label, whose own job chains). End.
+- `WAKE-NEXT: FAILED …` (exit 1): a read failed; say so in the reply. The clock start takes what waits.
+
+**Setup (an agent does all of it; no owner step).** Create the task from a session of the project: a new session at
+each run, the cron above, the prompt below with the project's own steps between, in an environment with the project's
+repositories. Write its id as `runTask` in `.github/wake.json` (and `"startMark"` if the prompt writes its own first
+comment) in the same pull request. Turn the `harness-wake` job's start off (no `WAKE_ROUTINE_URL`, `WAKE_START` unset),
+or every "Run ended" starts a second run that its gate ends at once. Retire the old start paths (held threads, label
+triggers, the old run task) once the new task has shown one clock start and one chained start.
+
+**The run prompt's start and end (copy; replace `<owner/name>` and the attach step):**
+
+```text
+0. The gate, before anything else. Attach <owner/name> (and every repository named below) with push access, clone
+   the kit's tools' repository, and run `node .harness/tools/wake.mjs gate --repo <owner/name>` from it. Obey its last
+   line that starts with `WAKE-GATE:`. START: go on with step 1. NOTHING or OFF: write nothing anywhere (no GitHub
+   write, no chat post, no memory change), resolve this thread, and end with that line as your only output. FAILED, or
+   no such line: send the coordinator one line naming the error, resolve this thread, and end.
+…  (the project's own steps: read STATE, the board and the `wake` queue; work; rewrite STATE.)
+N. As the very last GitHub step, remove `coordinator-running` from the STATE issue if it is there. Then run
+   `node .harness/tools/wake.mjs ended --repo <owner/name> --chain`, adding `--next <n>` only for a card a run could
+   move now: the top ranked open item you did not finish that no thread, product, date or other wait holds. When every
+   card left is held, name none: chains of runs that find nothing to move waste starts. Only when its last line starts `WAKE-NEXT: START`,
+   call fire_trigger once, with no text, on the id that line names: that starts the next run now. Never fire on any
+   other line and never twice; if the call is refused, run the `--failed` line it printed. Then post your one
+   DONE/WAITING/STOPPED reply and resolve the thread when nothing is owed.
+```
+
 ## The run's contract
 
 The scheduled task's saved prompt says this. Each run:
@@ -172,7 +255,7 @@ The scheduled task's saved prompt says this. Each run:
    `wake.mjs started --repo <repository>` and obeys the first word after `WAKE-START:`: on `REFUSED` it
    writes nothing and ends (the job did not signal this start, or another run took it); `OK` comes once
    per start and itself writes the run's first comment on the STATE issue ("Run started"), which spends
-   the start. These reads follow `lookups.md` (K070): the STATE note and a failed log through a small
+   the start. A run of a project on the one start path (K127) runs `wake.mjs gate` instead, whatever started it. These reads follow `lookups.md` (K070): the STATE note and a failed log through a small
    Haiku worker that returns a short summary, the queue by script; the run opens the source only for
    the item it acts on.
 2. Works the queue under the project's rules. When `papercut.mjs due` prints `PAPERCUTS: DUE`, it posts
@@ -189,8 +272,13 @@ The scheduled task's saved prompt says this. Each run:
    the job (`issue_comment`) takes the claim off and starts the next queued wake. A "Run ended" counts
    only from an account that may write, and only for starts before it; until one is posted the claim
    holds for 6 hours.
-   With ranked work left and nothing queued, it ends with `wake.mjs ended --repo <repository> --next <n>`
-   instead of removing the claim, so the next run starts at once on its top ranked item (above).
+   **A run with no thread tools** (no `send_later`, no `subscribe_pr_activity`: a scheduled or event-fired run may
+   lack them) sets no reminder and does not look for one again: for each wait it writes the C22 record in STATE,
+   named by the event that will start the next run, and ends. It never keeps itself alive with a sleep or a polling
+   loop, and never sets `wake` on an item that only waits: that would start the same run again (K122).
+   With work the owner's current plan ranks left and nothing queued, it ends with `wake.mjs ended --repo <repository> --next <n>`
+   instead of removing the claim, so the next run starts at once on its top planned item (above). On the one start path it
+   removes the claim, then ends with `wake.mjs ended … --chain` and fires on `WAKE-NEXT: START` itself (K127).
 
 A run never changes its own scheduled task, the workflow or the caps; never sets `coordinator-running`
 on any issue (only the job and `wake.mjs handoff` claim; with the label start, a claim set by anyone

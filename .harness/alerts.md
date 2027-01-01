@@ -117,8 +117,8 @@ dispatched again; existing topics are kept.
 
 | Sender | Store (`ALERTS_STORE`) | Topic (older `problem` form) | Runs `tick` |
 |---|---|---|---|
-| hands workflows (control repo) | `github:<control repo>`: one issue per problem | `kit` | the daily drift check; `hands-alerts` when on |
-| a project's workflows | `github:<the project>` | its own (kit-installed ones: the profile's `alerts.topic`) | `hands-alerts` when on, or a host |
+| hands workflows (control repo) | `github:<control repo>`: one issue per problem | `kit` | the daily drift check; `hands-alerts` when dispatched (mode `tick`) |
+| a project's workflows | `github:<the project>` | its own (kit-installed ones: the profile's `alerts.topic`) | a host, or `hands-alerts` when dispatched (mode `tick`) |
 | VPS alerts job | `file:/var/lib/harness-alerts/state.json` | `ops` (or `--outage`) | its own cron |
 | home server watcher | `file:/var/lib/harness-alerts/state.json` | `ops` | its own cron |
 
@@ -165,12 +165,12 @@ Escalation, STILL OPEN replies and held messages need a periodic `tick` over eac
 
 - **Hosts** tick their own file store from cron every 10 minutes: free.
 - **The control repository** ticks its own issues once a day in the drift check (no extra job).
-- **`hands-alerts`** ticks every enrolled repository hourly, 08:00-22:00 Damascus, only with the Actions
-  variable `ALERTS_TICK` set to `on`: about 450 GitHub-hosted minutes a month (O13).
+- **`hands-alerts`** ticks every enrolled repository when dispatched with mode `tick`; it has no schedule
+  (K124: an hourly tick would cost about 450 GitHub-hosted minutes a month, O13, and a host does it free).
 - **Or a host ticks GitHub too**, for free: `tick --stores file:<its state>,github:owner/a,github:owner/b`
   with a fine-grained token (Issues: read and write on those repositories) as `GH_TOKEN`.
 
-Without one of the last two, a GitHub-side problem is escalated at the next daily run, not after 3 hours.
+Without a host ticking GitHub, a GitHub-side problem is escalated at the next daily run, not after 3 hours.
 
 ## Setup (once)
 
@@ -192,7 +192,6 @@ Without one of the last two, a GitHub-side problem is escalated at the next dail
 | `hands-report` alerting | control repo, inside the report job that already runs | 0 extra |
 | resolve and tick in the drift check | control repo, two steps in the daily job | 0 extra jobs |
 | `hands-alerts` dispatches | control repo | ~1 per dispatch |
-| `hands-alerts` hourly tick | control repo, only with `ALERTS_TICK=on` | ~450 |
 | a project's problem and resolve steps | inside the project's own jobs | 0 extra jobs |
 | hosts | the VPS, the home server | none (not GitHub) |
 

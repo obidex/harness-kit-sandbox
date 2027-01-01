@@ -5,7 +5,7 @@
 > Lookup only, never loaded. C28, K070. The always-loaded rule is one line; this is how it works. A
 > papercut is a tool, skill, rule or instruction that fought the work: a broken flag, a wrong step, a
 > silent error, a rule a thread had to work around. The thread files one short report and carries on.
-> Nobody fixes it on the spot; the weekly digest turns the most-reported ones into cards.
+> Nobody fixes it on the spot; a digest, run on demand, shows the most-reported ones (K138).
 
 **Where reports go.** One private issue per project, labelled `papercut`, whose body the tool keeps:
 a count line (`<!-- papercut-count: open=N week=M -->`, which a status page reads) and a table
@@ -29,20 +29,19 @@ anything is posted. Reports are comments with the marker `<!-- papercut -->`; no
    closing note's `Found:` line instead. No command: the closing note is written by hand.
    Check: the note's `Found:` line carries the four fields.
 
-## The weekly digest (the coordinator's run)
+## The digest (on demand, K138)
 
-3. Each coordinator run asks whether the digest is due:
+3. Only when the owner's plan calls for it (no run does it by itself), ask whether a digest is due:
    `node .harness/tools/papercut.mjs due --to <home issue>`.
    Check: the last line is `PAPERCUTS: DUE` or `PAPERCUTS: NOT DUE`.
 4. When it is due, group every project's open reports in one ranked table and post it on the
    home issue (the papercut issue of the project whose coordinator runs the digest): `node .harness/tools/papercut.mjs digest --from <issue> --from <issue> … --post <home issue>`.
    Check: the home issue has a new comment with `<!-- papercut-digest -->`, and `due` now prints
    `NOT DUE`.
-5. File one card for each of the top three groups, and one prevention card for every known cause the
-   digest marks "a prevention card" (seen twice since its last fix), in the repository that owns the thing (an inbox
-   card for another project, O14), naming the reports it answers:
+5. File a card only for a real breakage, or a group the owner's current plan ranks (C32), in the repository
+   that owns the thing (an inbox card for another project, O14), naming the reports it answers:
    `node .harness/tools/inbox.mjs send --repo <owner/name> …` or a card in this repository.
-   Check: each of the three groups has a card link in the run's STATE note.
+   Check: each card filed has its link in the run's STATE note.
 6. When a fix ships, mark the group fixed so the count drops and a later report counts again:
    `node .harness/tools/papercut.mjs fixed --what "<name>" --note "<PR or release>" --to <issue>`.
    Check: the issue's table shows the group as fixed and `open=` dropped by its reports.

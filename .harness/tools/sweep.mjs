@@ -205,11 +205,12 @@ export function question({ batch, tag, rules, cutRules, lens = '' }) {
     messages: [{ role: 'user', content: [rulebookBlock(rules, cutRules, MAX_RULES, '(this repository has no rulebook)'), { type: 'text', text: rest }] }] };
 }
 const SEVERITIES = ['blocker', 'major', 'minor'];
-/** The model's reply for a batch: clear, findings (counted by severity) or refused. */
+/** The model's reply for a batch: clear, findings (counted by severity), refused, or `cut`: no answer because it ran out
+ *  of room, which is no refusal (K122): the next start reads that batch again. */
 export function verdict(msg) {
   const text = (msg?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
   if (msg?.stop_reason === 'refusal') return { result: 'refused', text: '', count: [0, 0, 0, 0] };
-  if (!text) return { result: 'refused', text: '', count: [0, 0, 0, 0] };
+  if (!text) return { result: msg?.stop_reason === 'max_tokens' ? 'cut' : 'refused', text: '', count: [0, 0, 0, 0] };
   if (/^[\s*_`.#]*NO FINDINGS[\s*_`.]*$/i.test(text)) return { result: 'clear', text: '', count: [0, 0, 0, 0] };
   const count = [0, 0, 0, 0];
   for (const m of text.matchAll(/^#{1,6}[\s*_`[<]*(blocker|major|minor)\b/gim)) count[SEVERITIES.indexOf(m[1].toLowerCase())]++;
@@ -265,7 +266,8 @@ const totals = (state) => Object.values(state.done).reduce((t, d) => t.map((x, i
 const FOOT = '<sub>Advisory: it gates nothing. It read these files and the rulebook only and cannot run code, so it can be wrong. This project\'s coordinator sorts real from false; each point ends FIXED, TRACKED or DISMISSED.</sub>';
 /** The record issue's body: the state, then the numbers a person reads. */
 export function recordBody(state, p, cap) {
-  const done = p.batches.filter((b) => state.done[b.key]);
+  const done = p.batches.filter((b) => state.done[b.key] && state.done[b.key].r !== 'cut');
+  const cut = p.batches.filter((b) => state.done[b.key]?.r === 'cut').map((b) => label(b.name));
   const t = totals(state), usd = spentOf(state);
   const left = p.batches.length - done.length;
   const status = state.stopped ? `**Stopped:** ${state.stopped}. ${left} of ${p.batches.length} areas are not read yet; starting the check again continues with them.`
@@ -284,6 +286,7 @@ export function recordBody(state, p, cap) {
     `| Not read | ${notRead || 'nothing'} |`,
     ...(withFindings.length ? ['', 'Areas with findings, one issue each:', ...withFindings.slice(0, 150)] : []),
     ...(refused.length ? ['', `No answer for: ${refused.slice(0, 40).join(', ')}.`] : []),
+    ...(cut.length ? ['', `Ran out of room before an answer, not refused; the next start reads these once more: ${cut.slice(0, 40).join(', ')}.`] : []),
     ...(p.tooLarge.length ? ['', `Too large to read whole, so not read: ${p.tooLarge.slice(0, 40).map((x) => `\`${label(x)}\``).join(', ')}${p.tooLarge.length > 40 ? ' and more' : ''}.`] : []),
     '', 'Closing this issue ends this check: the next start is a new one.', '', FOOT,
   ].join('\n');
@@ -321,6 +324,9 @@ export async function sweep({ gh, ask, repo, sha, p, env = {}, now = () => Date.
   const state = issue ? stateOf(issue) : { v: 1, started: new Date(now()).toISOString(), sha, done: {}, lost: 0, stopped: null };
   state.lost = lostOf(state);
   state.stopped = null;
+  // an area whose answer ran out of room is read once more (K122); what the first try cost stays counted
+  const twice = new Set(Object.keys(state.done).filter((k) => state.done[k]?.r === 'cut'));
+  for (const k of twice) { state.lost = Math.round((state.lost + batchUsd(state.done[k])) * 1e4) / 1e4; delete state.done[k]; }
   const save = async () => {
     const b = recordBody(state, p, cap);
     issue = issue ? await gh('PATCH', `/repos/${repo}/issues/${issue.number}`, { body: b }) : await gh('POST', `/repos/${repo}/issues`, { title, body: b });
@@ -355,7 +361,7 @@ export async function sweep({ gh, ask, repo, sha, p, env = {}, now = () => Date.
       const no = refusalOf(a.status, a.json), type = no.type;
       if (a.status === 200) {
         const v = verdict(a.json);
-        const d = { m: batch.model, ...usageOf(a.json.usage), r: v.result, f: v.count };
+        const d = { m: batch.model, ...usageOf(a.json.usage), r: v.result === 'cut' && twice.has(batch.key) ? 'unread' : v.result, f: v.count };
         if (v.result === 'findings') {
           // the answer is paid for whether or not its issue can be filed: count it, read the batch again later
           try { d.i = (await gh('POST', `/repos/${repo}/issues`, findingIssue(batch, v, sha, p.lens))).number; }
@@ -377,8 +383,10 @@ export async function sweep({ gh, ask, repo, sha, p, env = {}, now = () => Date.
     await save();
   }
   if (failed && !state.stopped) { state.stopped = `${failed}; start it again to continue`; }
+  const cut = Object.values(state.done).filter((d) => d?.r === 'cut').length;
+  if (cut && !state.stopped) state.stopped = `${cut} area${cut === 1 ? '' : 's'} ran out of room before an answer`;
   await save();
-  const out = { status: state.stopped ? 'stopped' : 'finished', why: state.stopped || undefined, issue: issue?.number, read: Object.keys(state.done).length, of: p.batches.length, findings: totals(state), usd: spentOf(state), cache_read_share: cacheShare(state), cap };
+  const out = { status: state.stopped ? 'stopped' : 'finished', why: state.stopped || undefined, issue: issue?.number, read: Object.keys(state.done).length - cut, of: p.batches.length, findings: totals(state), usd: spentOf(state), cache_read_share: cacheShare(state), cap };
   if (failed) throw Object.assign(new Error(failed), { out });
   return out;
 }

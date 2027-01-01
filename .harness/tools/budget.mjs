@@ -88,13 +88,13 @@ export function alertAct({ level, open = [], app }) {
   return { act: 'none' };
 }
 
-function readFeed(argv, opt) {
-  if (argv.includes('--feed')) return JSON.parse(readFileSync(opt('--feed'), 'utf8'));
-  if (argv.includes('--feed-git')) {
-    const dir = opt('--feed-git');
-    if (!existsSync(dir)) throw new Error(`--feed-git ${dir}: no such clone`);
-    execFileSync('git', ['-C', dir, 'fetch', '-q', 'origin', FEED_BRANCH], { stdio: ['ignore', 'ignore', 'pipe'] });
-    return JSON.parse(execFileSync('git', ['-C', dir, 'show', 'FETCH_HEAD:status.json'], { encoding: 'utf8', maxBuffer: 32 << 20 }));
+/** The status feed: a status.json file, or its branch fetched into a clone by git (no API budget). null when neither is given. */
+export function loadFeed({ file, git } = {}) {
+  if (file) return JSON.parse(readFileSync(file, 'utf8'));
+  if (git) {
+    if (!existsSync(git)) throw new Error(`--feed-git ${git}: no such clone`);
+    execFileSync('git', ['-C', git, 'fetch', '-q', 'origin', FEED_BRANCH], { stdio: ['ignore', 'ignore', 'pipe'] });
+    return JSON.parse(execFileSync('git', ['-C', git, 'show', 'FETCH_HEAD:status.json'], { encoding: 'utf8', maxBuffer: 32 << 20 }));
   }
   return null;
 }
@@ -107,7 +107,7 @@ async function main(argv = process.argv.slice(2)) {
   const gh = ghClient('harness-budget');
   let core = null, feed = null;
   try { core = (await gh('GET', '/rate_limit'))?.resources?.core ?? null; } catch (e) { console.error(`budget: GitHub's budget could not be read (${String(e.message).slice(0, 160)})`); }
-  try { feed = readFeed(argv, opt); } catch (e) { console.error(`budget: the feed could not be read (${String(e.message).slice(0, 160)})`); }
+  try { feed = loadFeed({ file: argv.includes('--feed') ? opt('--feed') : undefined, git: argv.includes('--feed-git') ? opt('--feed-git') : undefined }); } catch (e) { console.error(`budget: the feed could not be read (${String(e.message).slice(0, 160)})`); }
   const d = guard({ core, need, feed });
   if (argv.includes('--alert')) {
     const repo = opt('--alert'), app = opt('--app');

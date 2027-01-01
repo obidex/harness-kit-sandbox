@@ -39,6 +39,10 @@ on:
         description: 'Issue or pull request to wake the coordinator for (optional)'
         required: false
         default: ''
+      via:
+        description: 'Left empty by a person. "inbox": harness-inbox started this for a wake label it just set (K120); it counts as that label, so it lifts no pause'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -74,7 +78,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Start a coordinator run if this event calls for one
         env:
@@ -83,7 +87,7 @@ jobs:
           WAKE_ROUTINE_TOKEN: ${{ secrets.WAKE_ROUTINE_TOKEN }}
           WAKE_START: ${{ vars.WAKE_START }}
           WAKE_DAILY_CAP: ${{ vars.WAKE_DAILY_CAP }}
-          EVENT: ${{ github.event_name == 'issues' && github.event.action || github.event_name == 'pull_request' && 'labeled' || github.event_name == 'issue_comment' && 'ended' || github.event_name }}
+          EVENT: ${{ github.event_name == 'issues' && github.event.action || github.event_name == 'pull_request' && 'labeled' || github.event_name == 'issue_comment' && 'ended' || inputs.via == 'inbox' && 'labeled' || github.event_name }}
           ISSUE: ${{ github.event_name != 'issue_comment' && (github.event.issue.number || github.event.pull_request.number) || inputs.issue }}
-          LABEL: ${{ github.event.label.name }}
+          LABEL: ${{ github.event.label.name || inputs.via == 'inbox' && 'wake' || '' }}
         run: node .harness/tools/wake.mjs fire --repo "$GITHUB_REPOSITORY" --event "$EVENT" ${ISSUE:+--issue "$ISSUE"} ${LABEL:+--label "$LABEL"}

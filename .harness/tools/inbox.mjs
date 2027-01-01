@@ -9,8 +9,10 @@
 //        [--again]                        start that repository's wake (below) and wait for its answer;
 //                                         a resend of a queued request not yet woken tries again, and
 //                                         --again wakes a queued request once more after an earlier wake
-//   node .harness/tools/inbox.mjs pending --repo owner/name     the queued requests (JSON)
-//   node .harness/tools/inbox.mjs state --repo owner/name --issue <n> --to working|blocked|done
+//   node .harness/tools/inbox.mjs pending --repo owner/name     the queued requests (JSON); a request
+//                                         filed by hand (the label, no inbox-id) is queued until it
+//                                         has a State line that says otherwise (K120)
+//   node .harness/tools/inbox.mjs state --repo owner/name --issue <n>|--id <id> --to working|blocked|done
 //        [--note <text>]                  move a request; `done` needs --note with the evidence and
 //                                         closes the issue, `blocked` needs --note with the reason,
 //                                         which the State line carries too ("blocked: <reason>"). A
@@ -31,9 +33,13 @@
 //
 // The wake by label (K036): a repository whose coordinator runs are event-fired (kit K033, wake.md:
 // its STATE issue exists, opened by github-actions[bot]) is woken by the label `wake` on the request
-// itself, never by a comment. Only the control repository's hands-inbox job sets it, with the hands
-// App: a label set with a workflow's own GITHUB_TOKEN starts no workflow, so `send` always dispatches
-// hands-inbox for such a repository, and its own harness-inbox job (INBOX_OWN_TOKEN) stands aside.
+// itself, never by a comment. A session's `send` sets it itself (K121): its token is a person's, whose
+// label starts the wake job, and no hosted job runs. Any other sender's token dispatches the control
+// repository's hands-inbox job, which sets it with the hands App. A label set with a workflow's own
+// GITHUB_TOKEN starts no workflow, so the receiver's own harness-inbox job (INBOX_OWN_TOKEN) stands aside.
+// The one exception (K120): a request filed by hand (the label, no inbox-id) had no `send`, so nobody set
+// `wake` for it. There the own job sets the label, which queues the wake, and starts harness-wake.yml
+// itself: workflow_dispatch is the event GitHub lets a GITHUB_TOKEN start.
 // "Woke" is written once GitHub accepted the label; that repository's wake job then starts a run or
 // queues it behind the one running. Its open wake channel, if any, is no longer used.
 //
@@ -56,6 +62,7 @@
 // which a status page reads from the body alone. Replies and progress are comments on the issue; the sender reads the
 // result there. GH_TOKEN (or the session's own GitHub access) reads and writes the issues.
 
+import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -297,10 +304,24 @@ export function accessHint(path) {
 export const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 export const trusted = (i) => TRUSTED.includes(i?.author_association) || i?.user?.type === 'Bot';
 
-/** Every inbox issue of the repository, open and closed, filed by a trusted author, as { number, state, url, fields }. */
+/** K120: the fields of a request filed by hand (the `inbox` label, no inbox-id): its State line, or
+ *  `queued` when it has none, and a name made of its number, so nothing is ever its duplicate. */
+export function handFields(i) {
+  const line = (n) => (String(i.body || '').match(new RegExp(`^- \\*\\*${n}:\\*\\* *(.*?)\\r?$`, 'm')) || [])[1]?.trim();
+  return { id: `#${i.number} (filed by hand)`, State: line('State') || 'queued', Outcome: line('Outcome') || String(i.title || ''), 'Responsible coordinator': line('Responsible coordinator') };
+}
+
+/** The request an issue is, as { number, state, url, fields, hand }, or null: an `inbox` issue by a trusted author. */
+export function requestOf(i) {
+  if (i.pull_request || !trusted(i) || !(i.labels || []).some((l) => (l.name ?? l) === LABEL)) return null;
+  const f = parse(i.body);
+  return { number: i.number, state: i.state, url: i.html_url, fields: f || handFields(i), hand: !f };
+}
+
+/** Every inbox request of the repository, open and closed, filed by a trusted author (requestOf). */
 export async function requests(repo) {
   const { items } = await ghPages(api, `/repos/${repo}/issues?labels=${LABEL}&state=all`, { max: 50 });
-  return items.flatMap((i) => { const fields = !i.pull_request && trusted(i) && parse(i.body); return fields ? [{ number: i.number, state: i.state, url: i.html_url, fields }] : []; });
+  return items.map(requestOf).filter(Boolean);
 }
 
 /** The first issue filed for each ID; later ones for the same ID are duplicates and never count. */
@@ -382,15 +403,18 @@ export async function deliver(call, repo, r) {
 }
 
 /** K036: wake an event-fired coordinator by setting `wake` on the request itself. Set again (removed
- *  first) when it is already there, so GitHub sends a new labeled event. Same token rule as the
- *  channel: a person's label would start a run too, but only the job wakes (K024, one rule). */
-async function deliverByLabel(call, repo, r, lw) {
+ *  first) when it is already there, so GitHub sends a new labeled event. `session` (K121): `send` runs
+ *  with a person's token, whose label starts the wake job as the hands App's does; the wake job's own
+ *  `wake` command still refuses one. */
+async function deliverByLabel(call, repo, r, lw, { session } = {}) {
   let why = null;
   // the receiver's own job (its GITHUB_TOKEN) never sets the label, whatever path reaches here: that
   // label would start no workflow, and its "Woke" would stop hands-inbox from setting one that does
-  if (process.env.INBOX_OWN_TOKEN === 'true') return { delivered: false, why: `${repo} wakes its coordinator by label; only the control repository's hands-inbox job sets it` };
-  const me = await tokenOwner(call);
-  if (me.user) why = `this token is ${me.user}'s own account; only the wake job (hands-inbox) sets the wake label`;
+  // (K120: except for a request filed by hand, where no `send` set the label: see below)
+  const own = process.env.INBOX_OWN_TOKEN === 'true';
+  if (own && !r.hand) return { delivered: false, why: `${repo} wakes its coordinator by label; only \`send\` or the control repository's hands-inbox job sets it` };
+  const me = session ? { app: true } : await tokenOwner(call);
+  if (me.user) why = `this token is ${me.user}'s own account; only \`send\` or the wake job (hands-inbox) sets the wake label`;
   else if (!me.app) why = `could not confirm the token is an App's or Actions' (${me.why}), so no wake label is set under a person's account`;
   if (!why) {
     try {
@@ -400,6 +424,14 @@ async function deliverByLabel(call, repo, r, lw) {
       const got = await call('POST', `/repos/${repo}/issues/${r.number}/labels`, { labels: [WAKE_LABEL] });
       if (!(got || []).some((x) => (x.name ?? x) === WAKE_LABEL)) why = 'GitHub did not confirm the wake label';
     } catch (e) { why = /wake-stopped/.test(e.message) ? e.message : `the wake label was refused (${e.message.slice(0, 120)})`; }
+  }
+  // K120: the label is on, so the wake is queued whatever happens next; this starts the job that reads it.
+  // `via: inbox` makes that job treat it as the label event, never as a start by hand, which lifts a pause.
+  if (!why && own && !lw.paused) {
+    try {
+      const { default_branch: ref } = await call('GET', `/repos/${repo}`);
+      await call('POST', `/repos/${repo}/actions/workflows/harness-wake.yml/dispatches`, { ref, inputs: { issue: String(r.number), via: 'inbox' } });
+    } catch (e) { why = `the \`${WAKE_LABEL}\` label is set, but harness-wake.yml could not be started (${e.message.slice(0, 120)}); the end of the next run, or the daily backstop, reads the label`; }
   }
   if (!why && lw.paused) why = `wakes are paused in ${repo} (${PAUSED_LABEL} on #${lw.state}); the wake label is set and waits until a person starts a run by hand`;
   if (!why) {
@@ -452,7 +484,7 @@ export async function openChannel(call, repo) {
   const note = '# Inbox wake channel\n\nThis branch and its draft pull request are never merged. Each comment on the pull request\nwakes this repository\'s coordinator for a queued inbox request (Harness Kit inbox, O14, K018).\nThe coordinator subscribes to the pull request at the start of every session.\n';
   let have = null;
   try { have = await call('GET', `/repos/${repo}/contents/${path}?ref=${WAKE_BRANCH}`); } catch { /* not there yet */ }
-  if (!have) await call('PUT', `/repos/${repo}/contents/${path}`, { message: 'Inbox wake channel (never merged)', content: Buffer.from(note).toString('base64'), branch: WAKE_BRANCH });
+  if (!have) await call('PUT', `/repos/${repo}/contents/${path}`, { message: 'Inbox wake channel (never merged) [skip ci]', content: Buffer.from(note).toString('base64'), branch: WAKE_BRANCH });
   return call('POST', `/repos/${repo}/pulls`, { title: 'Inbox wake channel (never merge)', head: WAKE_BRANCH, base, draft: true,
     body: 'Never merge this pull request. A comment on it wakes this repository\'s coordinator for a queued inbox request (Harness Kit inbox, O14, K018); the coordinator subscribes to it at the start of every session. It carries one note and no code.' });
 }
@@ -504,6 +536,10 @@ async function wakeFromSend(repo, r, { fresh, again }) {
   const before = await comments(api, repo, r.number);
   if (!again && wakeState(before).woken) return { delivered: true, already: true };
   if (again) await api('POST', `/repos/${repo}/issues/${r.number}/comments`, { body: `${REWAKE_MARK}\nWaking the receiving coordinator again: the request is still queued.` });
+  // K121: a receiver that wakes by label needs no hosted job when this token is a person's (a session's).
+  // Anything unclear (an unreadable STATE, another kind of token) goes the old way, whose job decides.
+  const lw = await labelWakes(api, repo).catch(() => null);
+  if (lw && (await tokenOwner(api)).user) return deliverByLabel(api, repo, r, lw, { session: true });
   let job;
   try { job = await startWake(api, repo, r.number, { fresh }); }
   catch (e) { return { delivered: false, why: `the wake job could not start (${e.message.slice(0, 160)})` }; }
@@ -529,6 +565,15 @@ export function sourceOf(source) {
 
 const argv = process.argv.slice(2);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
+
+/** Node's fetch ignores HTTPS_PROXY unless NODE_USE_ENV_PROXY is set when Node starts, so in a session behind a
+ *  proxy every call would miss it (a 401 or an unauthenticated limit). A command that finds a proxy and not the
+ *  switch starts itself again with it, same arguments, and ends with that run's exit code (K122). Not in Actions. */
+export function viaProxy(env = process.env) {
+  if (env.NODE_USE_ENV_PROXY || env.GITHUB_ACTIONS || !(env.HTTPS_PROXY || env.https_proxy) || Number(process.versions.node.split('.')[0]) < 22) return;
+  const r = spawnSync(process.execPath, ['--disable-warning=UNDICI-EHPA', ...process.execArgv, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...env, NODE_USE_ENV_PROXY: '1' } });
+  process.exit(r.status ?? 1);
+}
 
 async function main() {
   const [cmd] = argv;
@@ -567,7 +612,8 @@ async function main() {
     return;
   }
   if (cmd === 'state') {
-    const n = Number(opt('--issue')), to = opt('--to'), note = opt('--note');
+    const to = opt('--to'), note = opt('--note'), id = opt('--id');
+    let n = Number(opt('--issue'));
     if (!STATES.includes(to) || to === 'queued') throw new Error(`--to must be working, blocked or done`);
     if ((to === 'done' || to === 'blocked') && !note) throw new Error(`--to ${to} needs --note (${to === 'done' ? 'the completion evidence' : 'the reason'})`);
     // K107: a done note that reports a merge says what landed, or says it was not checked
@@ -575,6 +621,14 @@ async function main() {
     // K083: validated before any read, so a bad option writes nothing
     const given = (flag) => (argv.includes(flag) ? (opt(flag) ?? '') : undefined);
     const steps = stepLines({ lastStep: given('--last-step'), nextStep: given('--next-step'), progress: given('--progress') });
+    // K122: --id names the request too; alone it finds the issue, beside --issue the two must agree
+    if (argv.includes('--id')) {
+      const named = canonical(await requests(repo)).find((x) => x.fields.id === id);
+      if (!named) throw new Error(`no request with the ID ${id} in ${repo}; nothing written`);
+      if (argv.includes('--issue') && named.number !== n) throw new Error(`--id ${id} is #${named.number}, not #${n}; nothing written`);
+      n = named.number;
+    }
+    if (!Number.isInteger(n) || n < 1) throw new Error('--issue <n> or --id <id> names the request');
     const i = await api('GET', `/repos/${repo}/issues/${n}`);
     // a request filed by hand (the label, no inbox-id) is a request too: its State line is added (K076)
     const hand = !i.pull_request && (i.labels || []).some((l) => (l.name ?? l) === LABEL) && trusted(i);
@@ -599,16 +653,17 @@ async function main() {
     // The issue itself, read directly: the label listing lags a new issue by seconds, and this job
     // starts the moment the issue is filed. The listing only says whether an earlier issue has its ID.
     const i = await api('GET', `/repos/${repo}/issues/${n}`);
-    const f = !i.pull_request && trusted(i) && (i.labels || []).some((l) => (l.name ?? l) === LABEL) ? parse(i.body) : null;
-    const mine = f && { number: n, state: i.state, url: i.html_url, fields: f };
-    const first = mine && canonical(await requests(repo)).find((x) => x.fields.id === f.id);
+    // K120: a request filed by hand (no inbox-id) counts too; it has no ID, so it is nobody's duplicate
+    const mine = requestOf(i);
+    const first = mine && !mine.hand && canonical(await requests(repo)).find((x) => x.fields.id === mine.fields.id);
     // only a queued request wakes anyone: a request already picked up or done never re-runs the AI
     if (!mine || !queued(mine) || (first && first.number < n)) { console.log(`inbox: #${n} is not a queued request; nobody woken`); return; }
-    // K036: an event-fired receiver is woken by the `wake` label, which only the hands App's label
-    // starts at once; the receiver's own job (its GITHUB_TOKEN) stands aside, since `send` starts hands-inbox.
+    // K036: an event-fired receiver is woken by the `wake` label, which a session's `send` (K121) or the
+    // hands App sets; the receiver's own job (its GITHUB_TOKEN) stands aside, since a label it set would
+    // start nothing, unless the request was filed by hand, with no `send` behind it (K120).
     let lw = null;
     try { lw = await labelWakes(api, repo); } catch { report(await deliver(api, repo, mine)); return; }   // deliver fails closed and says why
-    if (lw && process.env.INBOX_OWN_TOKEN === 'true') { console.log(`inbox: ${repo} wakes its coordinator by label; the control repository's hands-inbox job sets it (a label this job's own token set would start nothing)`); return; }
+    if (lw && !mine.hand && process.env.INBOX_OWN_TOKEN === 'true') { console.log(`inbox: ${repo} wakes its coordinator by label; \`send\` or the control repository's hands-inbox job sets it (a label this job's own token set would start nothing)`); return; }
     if (lw) { report(await deliver(api, repo, mine)); return; }
     // This job posts the wake: its author is a bot, which a subscribed session receives (K024).
     // A lookup this token may not make counts as no channel.
@@ -638,5 +693,6 @@ async function main() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  viaProxy();
   main().catch((e) => { console.error(`inbox: ${e.message}`); process.exit(1); });
 }

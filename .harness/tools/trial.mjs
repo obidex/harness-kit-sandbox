@@ -12,10 +12,13 @@
 //   2. the update: the project's own pinned `harness.mjs update --from <candidate>` (the target's own tool
 //      applies it, K006), committed in the temporary clone as the kit update pull request's one commit;
 // A project that pins no kit opens no update pull request; only its kit-facing files (a copied workflow's settings
-// file, `.github/harness-review.json`) are read with the candidate's tools.
+// file, `.github/harness-review.json`, and its instructions) are read with the candidate's tools.
 //   3. after: what that pull request's kit checks run: `harness.mjs status`, `hands.mjs validate`, the
 //      candidate's precheck against the default branch, and the candidate's `audit.mjs --strict`; and the
-//      guard's content check (no one's local state among the changed files).
+//      guard's content check (no one's local state among the changed files);
+//   4. the project's instructions (K123): `docs/project-instructions.md`, the source of the text its coordinator
+//      saves in the claude.ai project, must not repeat a rule this release rewords or name one it removes. A
+//      project that keeps no such file is not judged on it.
 // A project is GREEN when every check passes, else RED with one plain line per failed check, each marked
 // "already failing before this release" when the project's own kit failed it too. `--prepared name=ref` names
 // the project's prepared fix (its inbox request or pull request) for a RED project.
@@ -61,7 +64,41 @@ export function trialLine(results, commit) {
   return `Trial: ${green} of ${judged.length} projects green${prepared ? `; ${prepared} red with the fix prepared` : ''}${red ? `; ${red} red` : ''} at ${String(commit || '').slice(0, 12)}`;
 }
 
-/** Try the candidate kit on one project checkout. Returns { name, verdict, lines, prepared }. */
+/** The source of a project's claude.ai instructions, and the kit texts such instructions repeat (K123). */
+export const INSTRUCTIONS = 'docs/project-instructions.md';
+const RULE_TEXTS = ['.harness/core.md', '.harness/owner-defaults.md', '.harness/standing-approvals.md'];
+const RUN = 8;   // words in a row that count as repeating a rule, not as saying a common phrase
+const wordsOf = (t) => String(t || '').toLowerCase().replace(/\u2019/g, "'").match(/[a-z0-9]+(?:['/][a-z0-9]+)*/g) || [];
+const ruleIds = (t) => new Set([...String(t || '').matchAll(/^- \*\*([CO]\d{2,3}) /gm)].map((m) => m[1]));
+
+/** What a release makes stale in a project's instructions: one line per run of words they share with the old rule
+ *  texts and the new ones no longer hold, and per rule they name that the new ones no longer have. A meaning told
+ *  in other words is not seen. `before` and `after` are the rule texts joined. */
+export function staleInstructions(copy, before, after) {
+  const grams = (w) => { const s = new Set(); for (let i = 0; i + RUN <= w.length; i++) s.add(w.slice(i, i + RUN).join(' ')); return s; };
+  const w = wordsOf(copy), was = grams(wordsOf(before)), now = grams(wordsOf(after));
+  const lines = [];
+  for (let i = 0, end = -1, from = 0; i <= w.length; i++) {
+    const g = i + RUN <= w.length ? w.slice(i, i + RUN).join(' ') : null;
+    if (g && was.has(g) && !now.has(g)) { if (end < 0) from = i; end = i + RUN; }
+    else if (end >= 0 && i >= end) { lines.push(`repeats rule text this release changes: "${w.slice(from, end).join(' ').slice(0, 160)}"`); end = -1; }
+  }
+  const kept = ruleIds(after);
+  for (const id of ruleIds(before)) if (!kept.has(id) && new RegExp(`\\b${id}\\b`).test(copy)) lines.push(`names ${id}, which this release removes`);
+  return lines;
+}
+
+/** The trial's lines for one project's instructions; [] when it keeps none. `read(file)` gives an old rule text. */
+function instructionLines(dir, kit, read) {
+  const f = join(dir, INSTRUCTIONS);
+  if (!existsSync(f)) return [];
+  const now = (r) => (existsSync(join(kit, r)) ? readFileSync(join(kit, r), 'utf8') : '');
+  const before = RULE_TEXTS.map(read).join('\n');
+  if (!before.trim()) return [`${INSTRUCTIONS}: the rule texts before this release could not be read, so it was not judged`];
+  return staleInstructions(readFileSync(f, 'utf8'), before, RULE_TEXTS.map(now).join('\n'))
+    .map((l) => `${INSTRUCTIONS} ${l}. Point to the rule instead (the standing-approvals block is the one text to replace whole); the project's coordinator saves the new text (standing-approvals.md)`);
+}
+
 /** The kit-facing files a project keeps even without a pinned kit (a copied workflow that checks the kit out at a
  *  commit, K054/K060): the candidate must still read them. Lines for what it cannot read. */
 export function kitFacing(dir) {
@@ -71,12 +108,16 @@ export function kitFacing(dir) {
   return lines;
 }
 
+/** Try the candidate kit on one project checkout. Returns { name, verdict, lines, prepared }. */
 export function tryProject(dir, { kit = KIT, prepared = {} } = {}) {
   const name = basename(resolve(dir));
   if (!existsSync(join(dir, '.harness/kit.lock.json'))) {
     // no pinned kit, so no kit update pull request: only its kit-facing files are tried
-    const lines = kitFacing(dir);
-    return { name, verdict: lines.length ? 'RED' : existsSync(join(dir, REVIEW_SETTINGS)) ? 'GREEN' : 'SKIPPED', lines: lines.length ? lines : [existsSync(join(dir, REVIEW_SETTINGS)) ? 'pins no kit; its kit-facing settings read under the candidate' : 'pins no kit and keeps no kit-facing file'], prepared: lines.length ? prepared[name] || null : null };
+    // its instructions are held to the kit this candidate started from
+    const from = git(kit, 'merge-base', 'origin/main', 'HEAD');
+    const lines = [...kitFacing(dir), ...instructionLines(dir, kit, (r) => { const o = git(kit, 'show', `${from.ok ? from.out : 'origin/main'}:${r}`); return o.ok ? o.out : ''; })];
+    const faces = existsSync(join(dir, REVIEW_SETTINGS)) || existsSync(join(dir, INSTRUCTIONS));
+    return { name, verdict: lines.length ? 'RED' : faces ? 'GREEN' : 'SKIPPED', lines: lines.length ? lines : [faces ? 'pins no kit; its kit-facing files hold under the candidate' : 'pins no kit and keeps no kit-facing file'], prepared: lines.length ? prepared[name] || null : null };
   }
   const tmp = mkdtempSync(join(tmpdir(), `trial-${name}-`));
   const p = join(tmp, name);
@@ -114,7 +155,7 @@ export function tryProject(dir, { kit = KIT, prepared = {} } = {}) {
       const pc = run(process.execPath, ['.harness/tools/precheck.mjs', '--base', head], p);
       if (!pc.ok) lines.push(`harness-audit precheck: ${pc.out.split('\n').filter((l) => /FAILED/.test(l)).map((l) => l.replace(/^.*FAILED: /, '')).join(' | ').slice(0, 300)}`);
       const after = audit('after.json');
-      lines.push(...kitFacing(p));
+      lines.push(...kitFacing(p), ...instructionLines(p, kit, (r) => { const o = git(p, 'show', `${head}:${r}`); return o.ok ? o.out : ''; }));
       if (after.broke) lines.push(`harness-audit: the audit did not finish: ${after.broke}${before.broke ? ' (already failing before this release)' : ''}`);
       for (const [id, line] of Object.entries(after.fails)) lines.push(`harness-audit ${id}: ${line.slice(0, 260)}${before.fails[id] ? ' (already failing before this release)' : ''}`);
     }
