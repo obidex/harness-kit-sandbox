@@ -8,7 +8,8 @@
 //   node .harness/tools/precheck.mjs --run [--root <dir>]         before a pull request opens (K084): the checks above, a git
 //        identity, then the profile's lint, build and test commands on the committed HEAD; prints `Ran: <sha> ... OK`
 //        for the description, which harness-guard's `pre-pr` gate reads; with the profile's `verify` checks, also
-//        `verify.mjs run` for what this change touched (K085), and names the checklist items it fires (K087)
+//        `verify.mjs run` for what this change touched (K085), and names the checklist items it fires (K087). The
+//        commands the profile's `ci_runs` declares CI's required check runs are left to CI (C31, K135)
 //
 // What it holds, for THIS change only (the working tree, the index and the commits since the default branch;
 // --base names another starting point, as the pull request's base in CI):
@@ -89,6 +90,9 @@ export function commandsToRun(profile) {
   const c = profile?.commands || {};
   return ['lint', 'build', 'test'].filter((k) => typeof c[k] === 'string' && c[k].trim() && !/^none\b/i.test(c[k].trim())).map((k) => [k, c[k]]);
 }
+/** The `commands` keys the project declares CI's required check runs (`ci_runs`, K135): those are left to CI. A
+ *  declaration, never read off the workflows, which cannot say what CI certainly runs; nothing declared, nothing left. */
+export const leftToCi = (profile) => (Array.isArray(profile?.ci_runs) ? profile.ci_runs : []);
 /** The line a description carries once they passed. */
 export const ranLine = (sha, names) => `Ran: ${String(sha).slice(0, 7)} ${names.length ? names.join(' ') : 'precheck'} OK`;
 /** A git identity GitHub can link: a name, and an email that is not a placeholder. */
@@ -144,7 +148,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     let profile = null;
     try { profile = JSON.parse(read('.harness/profile.json') || 'null'); } catch { /* reported by check() */ }
     const cmds = commandsToRun(profile);
+    const ci = leftToCi(profile), ran = [];
     for (const [name, cmd] of cmds) {
+      if (ci.includes(name)) { console.log(`precheck: ${name} left to CI, not run here (the profile's ci_runs names it: ${cmd.slice(0, 120)}); run only what tests this change (C31)`); continue; }
+      ran.push(name);
       const t = Date.now();
       try { execFileSync('bash', ['-c', cmd], { cwd: root, stdio: 'inherit' }); } catch {
         plainFail('precheck K084', `${name} failed (${cmd.slice(0, 120)}): fix it before the pull request opens`);
@@ -153,7 +160,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`precheck: ${name} passed in ${((Date.now() - t) / 1000).toFixed(0)} s`);
     }
     // then the real thing for the kind of change (verify.mjs, K085), when the profile names its checks
-    const names = cmds.map(([n]) => n);
+    const names = ran;
     if (profile?.verify?.checks?.length) {
       let out = '';
       try { out = execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'verify.mjs'), 'run', '--root', root, ...(opt('--base') ? ['--base', opt('--base')] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 26 }); } catch (e) {

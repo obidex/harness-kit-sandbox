@@ -8,7 +8,9 @@
 #   3. the pull request's description carries no Claude footer (O09, K044): the live body is re-read for
 #      up to 90 s so the scrubber can remove one first; one it cannot remove blocks the merge;
 #   4. a change cannot touch its own judge (K084): its gates `judge`, `identity` and `pre-pr` observe (warn
-#      with what they would block) until the base branch's profile sets one to enforce.
+#      with what they would block) until the base branch's profile sets one to enforce;
+#   5. no workflow, CI list, profile command or test script still names what `.harness/retired.json` lists
+#      as retired (K135); with no entry it passes.
 # The guard's code, its gitleaks config and the trusted list come from the base branch; the PR's commits
 # are only read, never run. This workflow file itself runs from the PR (pull_request), so a change under
 # .github/ is judged like agent configuration, and a session never merges an untrusted PR that touches
@@ -72,7 +74,7 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git pr --config "$cfg" --log-opts="${BASE}..${HEAD}" --redact --no-banner --exit-code 1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Agent configuration changes come from trusted accounts
         env:
@@ -110,4 +112,13 @@ jobs:
             echo "::warning::the judge gates arrive with this kit update; they run from the next pull request"
             exit 0
           fi
-          node base/.harness/tools/guard.mjs judge --repo "$REPO" --pr "$PR" --profile base/.harness/profile.json --lock base/.harness/kit.lock.json
+          node base/.harness/tools/guard.mjs judge --repo "$REPO" --pr "$PR" --profile base/.harness/profile.json --lock base/.harness/kit.lock.json --dir pr
+      - name: Nothing still aims at a retired target (.harness/retired.json, K135)
+        run: |
+          set -euo pipefail
+          if [ ! -f base/.harness/tools/retired.mjs ]; then
+            echo "::warning::the retired-target check arrives with this kit update; it runs from the next pull request"
+            exit 0
+          fi
+          # the base branch's tool reads the pull request's files and runs none of them
+          node base/.harness/tools/retired.mjs check --root pr

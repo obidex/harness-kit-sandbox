@@ -9,7 +9,9 @@
 # A project without a channel may fire a routine instead (INBOX_ROUTINE_URL, INBOX_ROUTINE_TOKEN).
 # A project whose coordinator runs are event-fired (harness-wake, K033) is woken by the `wake` label,
 # which the control repository's hands-inbox job sets with the hands App; this job then stands aside,
-# since a label set with its own GITHUB_TOKEN would start no workflow (K036).
+# since a label set with its own GITHUB_TOKEN would start no workflow (K036). A request filed by hand (no
+# inbox-id, so no `send` started hands-inbox) wakes the coordinator too (K120): where runs are event-fired
+# this job sets the label and starts harness-wake.yml itself (`actions: write`, used for that one call).
 # Cost (O13): one short job per labelled or reopened inbox issue, nothing otherwise.
 name: harness-inbox
 
@@ -20,18 +22,20 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: harness-inbox-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   wake:
     if: (github.event.action == 'labeled' && github.event.label.name == 'inbox') || (github.event.action == 'reopened' && contains(github.event.issue.labels.*.name, 'inbox'))
     runs-on: ${{ vars.CHORE_RUNNER || vars.RUNNER || 'ubuntu-latest' }}
+    # On the job, not the workflow (K120): another label on the same issue is skipped at `if` and never
+    # enters the group, so it cannot displace a waiting wake.
+    concurrency:
+      group: harness-inbox-${{ github.event.issue.number }}
+      cancel-in-progress: false
     timeout-minutes: 3
     permissions:
       contents: read
       issues: write          # the "Woke" or "Not delivered" note on the request
+      actions: write         # start harness-wake.yml for a request filed by hand (K120)
       pull-requests: write   # the wake comment on the channel pull request (K018, K024)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Wake the coordinator if this is a queued request
         env:

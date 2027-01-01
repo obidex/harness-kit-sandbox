@@ -1,13 +1,14 @@
-# Bulk work · every ready card at once
+# Bulk work · a batch's ready cards
 
-> Lookup only, never loaded. The record behind C20's "ready cards start now, a thread each" (K051). No
-> pacing by board order and no project limit on how many threads run at once.
+> Lookup only, never loaded. The record behind C20's "its ready cards start, within C32's limit" (K051, K138). The
+> owner's plan says which cards are in the batch and how many threads a project runs at once.
 
 ## The rule
 
-1. **No limit on threads.** Every ready card starts now, each in its own thread, all at the same
-   time. Nothing is held back to keep the number of threads small.
-2. **Only two reasons to wait.** A card waits when it changes the same files or the same database
+1. **The owner's thread limit.** The batch's ready cards start, each in its own thread, up to the
+   number his current plan gives the project; the rest wait in ranked order. Nothing outside the plan
+   is started to fill a free slot.
+2. **Two other reasons to wait.** A card also waits when it changes the same files or the same database
    tables as a card already running, or when it needs the owner. A waiting card says which
    (C22: its wait record names the running card or the owner step) and starts when that clears.
    "Ready" means approved and buildable: an Idea, a Later item or a card with an open owner decision
@@ -19,7 +20,7 @@
    terminal, his signed-in browser and computer use. Its limits hold: nothing paid; stop only at his
    password, a code or a payment; a secret moves only as O04 allows; a step that still reaches him
    carries its `Tried:` line.
-5. **Protect what is scarce.** Threads are not scarce; these are, and a batch is laid out around them:
+5. **Protect what is scarce.** Usage is scarce, and so are these; a batch is laid out around them:
    metered CI minutes, a server's disk, a host's daily build or deploy allowance, API rate limits and
    any other counted allowance the project names. Before a batch starts many runs against one of
    them, the coordinator states the count against the allowance; cards that would exceed it queue for

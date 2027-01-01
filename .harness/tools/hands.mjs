@@ -41,7 +41,8 @@
 import { readFileSync, existsSync, readdirSync, appendFileSync, writeFileSync, mkdirSync, rmSync, lstatSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateSchema, parseYaml, triggers, plainValueProblems, ghCall, ghClient, ghPages } from './lib.mjs';
+import { validateSchema, parseYaml, triggers, pathBound, pathBoundText, plainValueProblems, ghCall, ghClient, ghPages } from './lib.mjs';
+import { glob, windowProblem, WORKFLOW_FILE as REVIEW_FILE, SETTINGS as REVIEW_SETTINGS } from './review.mjs';
 import { body as inboxBody, parse as inboxParse, trusted as inboxTrusted, deliver as inboxDeliver, LABEL as INBOX_LABEL } from './inbox.mjs';
 import { readList as readStartList, LIST as START_LIST } from './start.mjs';
 
@@ -175,11 +176,12 @@ export function validate(settings, root) {
   if (repo.squash_merge_commit_message === 'BLANK' && repo.squash_merge_commit_title !== 'PR_TITLE') errors.push('squash_merge_commit_message "BLANK" needs squash_merge_commit_title "PR_TITLE" in the same file: GitHub takes COMMIT_OR_PR_TITLE only with COMMIT_MESSAGES and refuses the write (422), so nothing in it would land');
   // a required check that no pull_request job produces would block every merge
   const dir = join(root, '.github/workflows');
-  const jobs = new Set();
+  const jobs = new Set(), wfs = [];
   for (const f of existsSync(dir) ? readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)) : []) {
     let wf = {};
     try { wf = parseYaml(readFileSync(join(dir, f), 'utf8')) || {}; } catch { continue; }
     if (!triggers(wf).some((t) => t === 'pull_request' || t === 'pull_request_target')) continue;
+    wfs.push({ file: f, wf });
     for (const [id, job] of Object.entries(wf.jobs || {})) jobs.add(job?.name && !String(job.name).includes('${{') ? String(job.name) : id);
   }
   for (const rs of settings.rulesets || []) {
@@ -188,6 +190,31 @@ export function validate(settings, root) {
       for (const c of rule.parameters?.required_status_checks || []) {
         if (!jobs.has(c.context)) errors.push(`ruleset "${rs.name}": required check "${c.context}" is not a job any pull_request workflow here runs, so no PR could merge`);
       }
+      for (const b of pathBound(wfs, (rule.parameters?.required_status_checks || []).map((c) => c.context))) errors.push(`ruleset "${rs.name}": ${pathBoundText(b)}`);
+    }
+  }
+  errors.push(...strictProblems(settings));
+  return errors;
+}
+
+/** Can a ruleset's condition reach the default branch? The file cannot know that branch's name offline, so main and
+ *  master both stand for it: a name or pattern that reaches either includes it, one that excludes it excludes it. */
+const DEFAULT_NAMES = ['refs/heads/main', 'refs/heads/master'];
+const reachesDefault = ({ include = [], exclude = [] } = {}) => {
+  const hits = (refs) => DEFAULT_NAMES.filter((n) => refs.some((r) => r === '~ALL' || r === '~DEFAULT_BRANCH' || glob(r).test(n)));
+  const out = hits(exclude), inc = hits(include);
+  return inc.length > 0 && !inc.some((n) => out.includes(n));
+};
+/** The "must be up to date" rule on the default branch (K126, ci.md §6): every merge sends every other ready pull
+ *  request behind and runs its whole suite again on content its own run already passed. Refused like any setting
+ *  that makes every merge pay for nothing; required checks stay required, without it. */
+export function strictProblems(settings) {
+  const errors = [];
+  for (const rs of settings.rulesets || []) {
+    if (rs.target !== 'branch' || rs.enforcement !== 'active') continue;
+    if (!reachesDefault(rs.conditions?.ref_name)) continue;
+    for (const rule of rs.rules || []) {
+      if (rule.type === 'required_status_checks' && rule.parameters?.strict_required_status_checks_policy === true) errors.push(`ruleset "${rs.name}": strict_required_status_checks_policy true on the default branch makes every merge re-run every other ready pull request's checks on content they already passed (K126, ci.md §6): set it false; the required checks stay required`);
     }
   }
   return errors;
@@ -375,6 +402,7 @@ async function keepRepo(repo, opts, log, auto = false) {
 
 // --- keeping auto-merge PRs current (K098) ----------------------------------------------------------
 // A repository whose settings file says `keep: { auto_merge: true }` has its other auto-merge PRs kept too.
+// Only a PR an up-to-date rule holds ("behind"), or one a check failed for being behind, is updated (K133).
 // Under the strict rule every merge sends the rest "behind", and each update reruns the checks, so they go
 // one at a time: while one PR is up to date with its checks running (or about to merge), the others wait; then
 // the oldest behind one whose required checks did not fail (or failed only while it was already behind, K109) is updated. A conflicted or red PR is its owner's
@@ -437,15 +465,17 @@ export function staleRed(runs = [], statuses = [], required = [], moved = []) {
  * (`behind`: commits its base has that it lacks; `checks`: checksState of its head; `stale`: a red head that
  * was already behind when it failed, staleRed, which counts as behind and not red). Returns
  * `{ action: 'wait', pr }` while one is up to date and its checks run, or passed with nothing else holding it
- * (auto-merge is about to merge it), `{ action: 'update', pr }` for the oldest behind one that is not conflicted or red, or
- * `{ action: 'none' }`.
+ * (auto-merge is about to merge it), `{ action: 'update', pr }` for the oldest one that GitHub holds as behind (or that
+ * is stale) and is not conflicted or red, or `{ action: 'none' }`.
  */
 export function autoPick(list) {
   const live = list.filter((x) => x.pr.mergeable_state !== 'dirty' && (x.checks !== 'red' || (x.stale && x.behind > 0)));
   // up to date and moving: its checks run, or they passed and nothing else holds it, so auto-merge merges it now
   const busy = live.find((x) => x.behind === 0 && (x.checks === 'pending' || ['clean', 'unstable', 'has_hooks'].includes(x.pr.mergeable_state)));
   if (busy) return { action: 'wait', pr: busy.pr };
-  const next = live.find((x) => x.behind > 0);
+  // GitHub says `behind` only where an up-to-date rule holds the PR; without one a behind PR merges as it is, and an
+  // update would only run its checks again (K133). A check that failed it for being behind still gets one update.
+  const next = live.find((x) => x.behind > 0 && (x.pr.mergeable_state === 'behind' || x.stale));
   return next ? { action: 'update', pr: next.pr } : { action: 'none' };
 }
 /** The contexts the base branch's rules require (rulesets, then classic protection); [] when none are found. */
@@ -635,6 +665,10 @@ async function main() {
     const dir = join(resolve(argv[1] || '.'), '.github/workflows');
     const files = Object.fromEntries(readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)).map((x) => [x, readFileSync(join(dir, x), 'utf8')]));
     const problems = controlProblems(files);
+    // the control repository keeps its own copy of the reviewer: its condition carries its settings file's end time (K120)
+    const own = resolve(argv[1] || '.'), textOf = (p) => (existsSync(join(own, p)) ? readFileSync(join(own, p), 'utf8') : null);
+    const out = windowProblem(textOf(REVIEW_FILE), textOf(REVIEW_SETTINGS));
+    if (out) problems.push(`${out}: run node <kit>/.harness/tools/review.mjs window --write`);
     // the copies match the kit this repository pins (K053). Only where that can be judged: this tool
     // runs from a kit checkout (an installed project has no templates) at the pinned version.
     const root = resolve(argv[1] || '.'), kit = resolve(kitDir, '..');

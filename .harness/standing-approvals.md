@@ -1,9 +1,9 @@
 # Standing approvals (the one source)
 
-> Lookup only. The text every project copies into its own project instructions (the claude.ai
-> project, not a repository file), so routine work never stops for an owner sentence. It mirrors
-> existing rules and adds no gate: O09 (identity), C07 (checks), A10 and A15 (push and branch
-> updates), C10, C12 and O11 (merge), O14 (talk). Source: K021, K022.
+> Lookup only. The text every project copies into its own project instructions (saved in the
+> claude.ai project from a file in its repository, K123), so routine work never stops for an owner
+> sentence. It mirrors existing rules and adds no gate: O09 (identity), C07 (checks), A10 and A15
+> (push and branch updates), C10, C12 and O11 (merge), O14 (talk). Source: K021, K022.
 
 ## How a project uses it
 
@@ -21,8 +21,21 @@
 3. A release that changes the block sets its `kit text` to that release and says "standing
    approvals" in its changelog entry (`check-version` fails otherwise). The kit's maintainer
    sends each enrolled project one inbox request (O14) carrying its filled-in new block; that
-   project's coordinator replaces its old block and closes the request with the date. A project
+   project's coordinator replaces its old block in its instructions file, saves the text and closes the request with the date. A project
    whose block names an older `kit text` than this file is out of step.
+
+## Where a project keeps its instructions (K123)
+
+- **The source is a file in the project's own repository,** `docs/project-instructions.md`: plain text, no secret, no
+  host. It is project-owned, and nothing imports it, so no session loads it twice. The claude.ai project settings
+  hold a saved copy.
+- **The project's coordinator saves it itself** (its main chat has a tool for the project's settings), after the pull
+  request that changes the file has merged. The owner pastes nothing. A thread cannot save it: it asks its coordinator.
+- **It says only what the repositories cannot:** the owner's words for this project, its limits, the shape of messages
+  to him. For anything else it names the rule (`kit O03`) and never repeats its text.
+- **A release checks it.** The trial (`.harness/tools/trial.mjs`) makes a project RED when the release rewords eight or more
+  words in a row that its instructions repeat, or removes a C or O rule they name. The fix is a pull request to that
+  file, named with `--prepared`. A rule told in other words is not seen: that is why the text points instead.
 
 ## Settings line
 

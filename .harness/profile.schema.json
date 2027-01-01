@@ -51,6 +51,12 @@
         "reference": { "type": "string", "description": "Regenerates generated reference files (C17, DB05)." }
       }
     },
+    "ci_runs": {
+      "description": "Optional (K135). The `commands` keys that CI's required check runs on every pull request: `precheck.mjs --run` leaves them to CI and says so. Declare a key only when a required check runs that whole command. Left out, every command runs before the pull request. A rollback below 0.115.0 refuses this key: remove it first.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["lint", "build", "test"] }
+    },
     "branches": {
       "type": "object",
       "additionalProperties": false,
@@ -112,6 +118,13 @@
         "review_required_for": { "type": "array", "items": { "type": "string" }, "description": "Domains beyond tier 3 whose diffs need C10 review, e.g. 'money', 'permissions', 'all-code'." },
         "turn_budget": { "type": "integer", "minimum": 1, "default": 60 }
       }
+    },
+    "screens": {
+      "description": "Optional (K134, .harness/screen-look.md). The files that make the screens people see: harness-guard's `look` gate asks a change to them for a `Look:` line and its `styles` gate counts their text sizes, corner sizes and hard-coded colours.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths"],
+      "properties": { "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
     },
     "chore_runner": {
       "type": "string",
@@ -212,7 +225,7 @@
       }
     },
     "gates": {
-      "description": "Optional (K084). Each gate's mode: off, observe (warns with what it would block; the default for every gate) or enforce (fails). Read from the base branch, so a pull request cannot change its own gate. harness-guard's gates: judge (a change to what judges it, or a weakened test, needs a `Review: <head sha> PASS` line), identity (every commit linked to a GitHub account), pre-pr (a `Ran: <sha> ... OK` line from `precheck.mjs --run`), stamp (K088: a `Verified: <sha> verify|rehearsal|review|none <what>` line saying how the change was checked). An enforce gate other than judge that blocked two earlier commits of a pull request lets the third pass, flagged in its log; a `Gate-reason: <gate>: <text>` line is logged with a block, never lifts it (K088). harness-rerun's gate (K086, K115): rounds (at three pushes in a row on which the same check failed, ask the builder to rethink its approach: enforce writes one comment; at six, hand the pull request over: enforce writes one comment and sets `wake`).",
+      "description": "Optional (K084). Each gate's mode: off, observe (warns with what it would block; the default for every gate) or enforce (fails). Read from the base branch, so a pull request cannot change its own gate. harness-guard's gates: judge (a change to what judges it, or a weakened test, needs a `Review: <head sha> PASS` line), identity (every commit linked to a GitHub account), pre-pr (a `Ran: <sha> ... OK` line from `precheck.mjs --run`), stamp (K088: a `Verified: <sha> verify|rehearsal|review|none <what>` line saying how the change was checked), and where `screens` is set look (K134: a `Look: <sha> PASS` line) and styles (K134: the screen files' counts never rise). An enforce gate other than judge that blocked two earlier commits of a pull request lets the third pass, flagged in its log; a `Gate-reason: <gate>: <text>` line is logged with a block, never lifts it (K088). harness-rerun's gate (K086, K115): rounds (at three pushes in a row on which the same check failed, ask the builder to rethink its approach: enforce writes one comment; at six, hand the pull request over: enforce writes one comment and sets `wake`).",
       "type": "object",
       "additionalProperties": { "enum": ["off", "observe", "enforce"] }
     },
@@ -247,6 +260,21 @@
       "properties": {
         "pr_body_lines": {
           "description": "Standing authorization lines every kit update PR body carries, each on its own line at column 1, for a project whose CI requires a body line on PRs touching .github/** or .claude/** (e.g. \"Tier-3: authorized by card #12\"). Plain text only: no markdown, HTML, newlines or closing keywords (closes #1); hands-update drops any other line with a warning.",
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9.,:;#()/_'-][A-Za-z0-9 .,:;#()/_'-]*$" }
+        }
+      }
+    },
+    "landing": {
+      "description": "Optional (K128). Batched landing: with batches true, a green, reviewed pull request is labelled `land` instead of turning on auto-merge, and the hands App's hands-land lands the labelled ones together in one batch pull request per window (.harness/tools/land.mjs, hands.md \"Batched landing\"). Urgent fixes keep auto-merge. Unset or false: every pull request merges on its own.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "batches": { "type": "boolean", "description": "true enrolls the project; land.mjs does nothing in a project that does not." },
+        "adopt_reviewed": { "type": "boolean", "description": "true (K129): a pull request nobody labelled is labelled `land` by the lander itself once it is green, opened by a trusted_actors account, reviewed at its current commit (`Review: <head sha> PASS` in its body) and idle for 2 hours. A `hold` label keeps it out." },
+        "pr_body_lines": {
+          "description": "Standing lines every batch pull request body carries, each on its own line at column 1, for a project whose pull-request checks require a body line (as kit_updates.pr_body_lines). Plain text only; land.mjs drops any other line.",
           "type": "array",
           "maxItems": 10,
           "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9.,:;#()/_'-][A-Za-z0-9 .,:;#()/_'-]*$" }

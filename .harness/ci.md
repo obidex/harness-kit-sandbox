@@ -40,7 +40,14 @@ that count most.
 
 ## 2. One chore run per burst
 
-`harness-scrub` has one concurrency group for the repository's issues and comments: at most one run
+**Only a text that may hold something to clean starts the job (K120).** `harness-scrub`'s `if` looks for the few
+words every pattern of `scrub.mjs` needs (`GATE`, made from `HINTS`), in the event's own body; any other event is
+skipped before a runner is asked, and a skipped job costs nothing. The gate is wider than the patterns, never
+narrower: the tool itself does nothing on a text the gate would skip, so a new pattern outside the gate fails
+`test-scrub`. A text left dirty because its run failed is swept by the next run that starts (within a day); the
+weekly audit (O09) reports what is left.
+
+`harness-scrub` has one concurrency group for the repository's issues and comments (on the job, so a skipped event never enters it): at most one run
 going and one waiting, and GitHub drops the older waiting run when a newer one arrives. A pull request's
 own events (opened, edited, a review) keep one group per pull request, so a comment never leaves a
 cancelled scrub check on its head. Each run cleans its own event's body, then sweeps every issue, pull
@@ -54,6 +61,13 @@ clean, a failing sweep is a warning and the check stays green (such a run never 
 next run from an issue or comment fails when its sweep fails. A fork's or Dependabot's pull-request
 event has a read-only token, keeps its own group and sweeps nothing. `harness-audit` and `harness-guard`
 keep one run per pull request (`cancel-in-progress`).
+
+**`harness-audit` starts only for a change it reads (K120)**: `.harness/**`, `CLAUDE.md`, `AGENTS.md`, `.claude/**`,
+`.github/**`, and the decision and state files its `precheck` step holds (`**/decisions/**`, `**/DECISIONS.md`,
+`**/STATE.md`); never for an edited title or body, which it does not read. The weekly run reads everything. So it
+**must never be a required check**: GitHub reports nothing for a workflow its paths left out, and the pull request
+would wait for ever. `hands.mjs validate` and the audit (A11) refuse a ruleset or profile that requires a check
+only a path-bound workflow makes.
 
 ## 3. Checks scaled to the change, with a full run every night
 
@@ -197,6 +211,22 @@ reviewer started). Plain CI spends only the first.
 - **Without the "must be up to date" rule, do not bring a pull request up to date** except to clear a
   conflict GitHub reports; each merge of the base is a full run of every check.
 
+**The standard: content is tested once (K126).** Four parts, $0, no merge queue (a personal account has none):
+
+1. **No "must be up to date" rule.** Required checks stay required; `strict_required_status_checks_policy` is
+   `false`, so a pull request merges on its own green checks. `hands.mjs validate` refuses it `true` on the
+   default branch.
+2. **The default branch batches.** Its full suite runs in one concurrency group with `cancel-in-progress: false`:
+   merges during a run collapse into one waiting run of the newest tree (GitHub keeps only the newest waiting
+   run). A merge commit whose own run was dropped is confirmed (C13) by the next run of the default branch that holds
+   it. A red default branch gets a fix-forward or a revert.
+3. **A superseded pull request run cancels itself**: a group per pull request (or ref), `cancel-in-progress: true`.
+   A project may let a run started by an edit wait instead of cancelling.
+4. **Unchanged content is never tested again**: the default branch skips a tree its pull request already passed
+   green (`ci-repeats` counts such a run as `same`).
+
+Waste (`metrics.md` §4) shows whether it holds: under 15% of runner time a day.
+
 ## 7. Records a check compares against (K104)
 
 Some checks compare a file's bytes with a record written beside the code, such as an issue that shows
@@ -213,3 +243,51 @@ the reviewed code and its hash. Such a record is written once, when filed.
 - **No agent edits the body of a record the check reads**, and no job, bot or tool makes that edit for
   one. A refused edit stays refused (C14); a new record is a new act, not a repeat of it. A refusal on
   this route (filing, commenting) is its own stop, reported, never retried.
+
+## 8. The check times a screen reads (K130)
+
+`tools/ci-stats.mjs` writes one file a day, `ci-stats.json` on the branch `data/ci-stats`: how long the check a pull
+request waits for takes, which step is the longest, and how long it waits for a machine. To switch it on, copy
+`templates/ci-stats.yml` to `.github/workflows/ci-stats.yml`, put a released kit commit in it, and add
+`.github/ci-stats.json`: `{ "until": "2027-03-31", "workflow": "ci.yml", "days": 7, "max_calls": 250 }`. The end date is
+at most 190 days ahead; after it the workflow switches itself off. One run costs about one request for each run of the
+check in the window. Try it first without `--post`: it prints the file and writes nothing.
+
+| Field (schema 1) | What it is |
+|---|---|
+| `generated_at`, `window` | when it was made, and the days it covers; a reader calls it stale after 36 hours |
+| `partial`, `errors` | true when something could not be read, and what |
+| `headlines` | plain sentences, the most useful first |
+| `ci.runs` | every run of the check created in the window, cancelled ones too |
+| `ci.end_to_end.full` | minutes from a pull request's run being made to its last job ending, green at its first try: `n`, `p50_min`, `p90_min`, `max_min` |
+| `ci.queue.ci` | minutes a job waited for a machine, same four |
+| `ci.per_merge` | merged pull requests, and the mean check runs and cancelled runs of those opened in the window that had any |
+| `ci.steps` | the longest steps that passed, `p50_s` and `p90_s` in seconds |
+| `runners` | the machines this check ran on, with its own jobs and hours; no busy share, since a machine does other work too |
+
+What a project does not measure is left out, never written as zero. Waste has its own meter (`metrics.md` §4). A project
+that writes its own file keeps these names and may add `tests`, `waste` and `hourly`. **A host that builds every pushed
+branch** (a preview service) would build the data branch each day: switch builds off for `data/ci-stats` there first.
+
+## 9. Retiring something, and checks that run nothing (K135)
+
+**The pull request that retires a target** (a site, a host, a service, an app, a data store) **adds its entry to
+the project's `.harness/retired.json`** and takes out what still checks or runs against it:
+
+```json
+[ { "pattern": "old\\.example\\.org", "what": "the old site", "since": "2026-12-01", "decision": "D012",
+    "except": ["tests/redirects.test.mjs"] } ]
+```
+
+`tools/retired.mjs check`, a step of `harness-guard`, then fails any pull request whose workflows, CI lists
+(`.github/**`), profile, verify checks, `package.json`, test or check scripts, or a file one of those names,
+still match the pattern. Documents, `docs/`, decisions and the changelog are never read; `except` names a file
+that must keep the name, such as a test that the old address redirects. No entry, no failure.
+
+The daily "Stale work" issue also lists active workflows whose runs of the last 14 days were all skipped, or
+that have never run: fix the trigger or condition, or remove the workflow.
+
+**What runs before a pull request** (`precheck.mjs --run`): the profile's lint, build and test commands, and the
+`verify` checks the change touches. A project whose CI's required check runs one of those commands whole, on
+every pull request, may declare it (`"ci_runs": ["test"]` in the profile): precheck then leaves it to CI and
+prints that it did (C31). Nothing declared, everything runs.

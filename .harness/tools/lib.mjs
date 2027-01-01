@@ -164,6 +164,27 @@ export function triggers(wf) {
   return on ? Object.keys(on) : [];
 }
 
+/** Of `wanted` (required check names), those a pull request can wait on for ever (K120): the only workflow that
+ *  produces the check starts just for some paths, and GitHub never reports a check whose workflow did not start.
+ *  `wfs` is `[{ file, wf }]`. A job skipped by its own `if:` is not one: that reports success. */
+export function pathBound(wfs, wanted) {
+  const made = new Map();
+  for (const { file, wf } of wfs) {
+    if (!triggers(wf || {}).some((t) => t === 'pull_request' || t === 'pull_request_target')) continue;
+    const on = wf.on ?? wf.true ?? wf['"on"'];
+    const p = on?.pull_request ?? on?.pull_request_target;
+    const bound = !!p && typeof p === 'object' && ('paths' in p || 'paths-ignore' in p);
+    for (const [id, job] of Object.entries(wf.jobs || {})) {
+      const name = job?.name && !String(job.name).includes('${{') ? String(job.name) : id;
+      made.set(name, [...(made.get(name) || []), { file, bound }]);
+    }
+  }
+  // two filtered workflows may cover every path between them (the usual pair, paths and paths-ignore): not judged
+  return [...new Set(wanted || [])].filter((c) => made.get(c)?.length === 1 && made.get(c)[0].bound).map((c) => ({ check: c, file: made.get(c)[0].file }));
+}
+/** The plain sentence for one of them. */
+export const pathBoundText = ({ check, file }) => `the required check "${check}" comes only from ${file}, which starts for some paths only: any other pull request would wait for it for ever. Take it out of the required checks (K120)`;
+
 // --- GitHub's REST API ------------------------------------------------------------------------------
 // The one client of the tools a project installs as the whole folder. Hosts that fetch single files by
 // pin get no lib.mjs, so those files keep their own: inbox.mjs holds an exact copy of ghCall, ghClient

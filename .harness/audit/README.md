@@ -13,9 +13,10 @@ rule whose `Verify` has a `script:` part that can be checked generically; the re
 with "judgment review" as evidence.
 
 - **When it runs.** The installed workflow `harness-audit.yml` runs it on pull requests that change
-  `.harness/**`, `CLAUDE.md`, `AGENTS.md`, `.claude/**` or `.github/**`, and weekly with GitHub
-  access; every pull request first gets `precheck.mjs`, the seconds-long check of its own decisions,
-  closed log and capped files (K079). A FAIL on a pull request names the rule and the evidence, and
+  `.harness/**`, `CLAUDE.md`, `AGENTS.md`, `.claude/**`, `.github/**` or a decision or state file, and
+  weekly with GitHub access; such a pull request first gets `precheck.mjs`, the seconds-long check of its
+  own decisions, closed log and capped files (K079). Any other pull request starts nothing (K120), so it
+  is never a required check; C17's evidence names a capped file those paths leave out. A FAIL on a pull request names the rule and the evidence, and
   writes one plain line as an error annotation and in the job summary.
 - **Before a release.** `trial.mjs` runs the candidate's audit and its kit update on a copy of every
   project's default branch; the release's changelog carries its trial line (K079).
@@ -58,7 +59,8 @@ the structural JSON (`--json`), the profile, read access to the repository and i
 4. **Enforcement really requires the intended checks (C12, A11, C09).** Compare the structural ruleset
    result with what happened: did any sampled merge land with a required check red, skipped or absent?
    A required job that a workflow-level or job-level `if:` can skip satisfies the ruleset without
-   running; so does a non-strict required check computed before a newer merge. Both are FAIL.
+   running, which is a FAIL. A green check computed before a newer merge is not: no up-to-date rule is the
+   standard (`ci.md` §6), and the default branch's own run judges the combination (C13).
 5. **Jobs are bounded and fail loudly (RJ01–RJ04, O10).** For each sampled scheduled run: it ended
    within its timeout; a failure produced or updated exactly one tracking issue; alerts were not sent
    for success; three failures in a row stopped the job.

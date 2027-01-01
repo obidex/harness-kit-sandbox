@@ -3,7 +3,7 @@
 //
 //   node .harness/tools/guard.mjs agent-config --repo owner/name --pr N --profile <base profile.json>
 //   node .harness/tools/guard.mjs pr-body --repo owner/name --pr N [--wait 90]
-//   node .harness/tools/guard.mjs judge --repo owner/name --pr N --profile <base profile.json> [--lock <base kit.lock.json>]
+//   node .harness/tools/guard.mjs judge --repo owner/name --pr N --profile <base profile.json> [--lock <base kit.lock.json>] [--dir <the pull request's checkout>]
 //
 // `judge` (K084, roadmap#244 stage 1): a change cannot touch its own judge. Three gates, each `off`,
 // `observe` (the default: a warning saying what it would block) or `enforce` (fails), set per gate in the
@@ -11,13 +11,17 @@
 // - `judge`: a change to what judges it (REVIEW.md, AGENTS.md, CLAUDE.md, .claude/agents/**, settings,
 //   .github/**, the profile, the kit lock and tools, .gitleaks.toml, a test runner's config) or one that
 //   removes, silences or renames away assertions, or deletes a test, passes only with a
-//   `Review: <sha> PASS` line in its body naming its CURRENT head (a new commit voids an older pass); in
+//   `Review: <sha> PASS` line in its body naming its CURRENT head (a new commit voids an older pass, except a clean merge of the base, K139); in
 //   enforce, only an approving GitHub review of the head by another account counts, since the author can
 //   write the body;
 // - `identity`: every commit is linked to a GitHub account (a session with no git identity wrote `x <x@x>`,
 //   which GitHub's squash turned into a co-author trailer);
 // - `pre-pr`: the body carries `Ran: <sha> ... OK` naming one of its commits (`precheck.mjs --run`), so the
 //   tests ran before the pull request opened, not first in CI.
+// Two more where the profile names `screens.paths` (K134, .harness/screen-look.md): `look`, a pull request that
+// changes a screen carries a `Look: <sha> PASS` line (or `AFTER <why>` for an urgent fix) and no screen file
+// changed since that commit (where the profile batches, only the `land/` batch is asked, and only warned); `styles`, the distinct text sizes, corner sizes and hard-coded colours of the screen
+// files may go down, never up (read from --dir).
 // A bot's pull request (a kit update) is not asked for a Ran line, nor a review of kit-managed files
 // (`--lock`, the base branch's kit.lock.json): the kit release was judged in the kit.
 // The body is re-read on every push and edit (the workflow's triggers), so adding the line re-runs it.
@@ -53,6 +57,8 @@ import { readFileSync, existsSync, appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { footerLines } from './scrub.mjs';
+import { execFileSync } from 'node:child_process';
+import { isScreen, countAt, rises } from './screen-look.mjs';
 import { ghClient, ghPages, plainFail } from './lib.mjs';
 
 /** Author-written text made safe for a log line: no control characters, no workflow command. */
@@ -110,7 +116,7 @@ export function verdict({ pr, commits, files, trusted }) {
 
 // --- judge (K084): a change cannot touch its own judge ------------------------------------------------
 /** What judges a change: the reviewer's rules, the rulebook, CI and settings, the gates' own profile. */
-export const JUDGE = /(^|\/)(REVIEW\.md|AGENTS\.md|CLAUDE\.md)$|(^|\/)\.claude\/(agents\/|settings\.json$)|^\.github\/|^\.harness\/(profile\.json|kit\.lock\.json|checklist\.json)$|^\.harness\/tools\/|^\.gitleaks\.toml$|(^|\/)(vitest|jest|playwright)\.config\.[cm]?[jt]s$/;
+export const JUDGE = /(^|\/)(REVIEW\.md|AGENTS\.md|CLAUDE\.md)$|(^|\/)\.claude\/(agents\/|settings\.json$)|^\.github\/|^\.harness\/(profile\.json|kit\.lock\.json|checklist\.json|retired\.json)$|^\.harness\/tools\/|^\.gitleaks\.toml$|(^|\/)(vitest|jest|playwright)\.config\.[cm]?[jt]s$/;
 /** Test files: a test folder, *.test|spec|verify.* or a test-*.mjs|js|sh script. */
 export const TEST = /(^|\/)(tests?|__tests__|e2e)\/|\.(test|spec|verify)\.[cm]?[jt]sx?$|(^|\/)test-[^/]+\.(mjs|cjs|js|sh)$/;
 /** A line that asserts or declares a check. */
@@ -118,7 +124,7 @@ export const ASSERT = /\b(expect|assert(?:\.\w+)?|ok|check|should)\s*\(|\b(it|te
 /** A line that silences a check: a skip or only, an x-prefixed test, an assertion of a constant. */
 export const SILENCE = /\b(it|test|describe)\.(skip|only|todo)\s*\(|\bx(it|test|describe)\s*\(|\b(ok|assert|expect)\s*\(\s*(true|1|!0)\s*[,)]/;
 export const MODES = ['off', 'observe', 'enforce'];
-export const GATES = ['judge', 'identity', 'pre-pr', 'stamp'];
+export const GATES = ['judge', 'identity', 'pre-pr', 'stamp', 'look', 'styles'];
 /** Kinds a `Verified:` stamp may name (K088): how the change was checked; `none` is an honest stamp, listed by `stamp.mjs`. */
 export const STAMPS = ['verify', 'rehearsal', 'review', 'none'];
 /** A gate's mode from the base profile: anything unset or unknown is observe (every new gate starts there). */
@@ -144,7 +150,7 @@ export function weakens(f) {
 export function records(body) {
   // fenced blocks (``` or ~~~, an unclosed one to the end), HTML comments and indented code never count
   const lines = String(body || '').replace(/<!--[\s\S]*?(-->|$)/g, '').replace(/^(```|~~~)[\s\S]*?(^\1|(?![\s\S]))/gm, '').split(/\r?\n/).filter((l) => !/^( {4}|\t)/.test(l));
-  const reviews = [], ran = [], verified = [], reasons = [];
+  const reviews = [], ran = [], verified = [], reasons = [], looks = [];
   for (const l of lines) {
     let v = l.match(/^\s*(?:[-*]\s+)?\**Verified:?\**\s+`?([0-9a-f]{7,40})`?\s+(verify|rehearsal|review|none)\b\s*(.*)$/i);
     if (v) verified.push({ sha: v[1].toLowerCase(), kind: v[2].toLowerCase(), what: v[3].trim().slice(0, 200) });
@@ -154,16 +160,35 @@ export function records(body) {
     if (m) reviews.push({ sha: m[1].toLowerCase(), verdict: m[2].toUpperCase() });
     m = l.match(/^\s*(?:[-*]\s+)?\**Ran:?\**\s+`?([0-9a-f]{7,40})`?\s.*\bOK\b/i);
     if (m && !/\bFAIL/i.test(l)) ran.push(m[1].toLowerCase());
+    v = l.match(/^\s*(?:[-*]\s+)?\**Look:?\**\s+`?([0-9a-f]{7,40})`?\s+(PASS|HOLD|AFTER)(?![-\w])\s*(.*)$/i);
+    if (v) looks.push({ sha: v[1].toLowerCase(), verdict: v[2].toUpperCase(), why: v[3].trim().slice(0, 200) });
   }
-  return { reviews, ran, verified, reasons };
+  return { reviews, ran, verified, reasons, looks };
 }
+
+/** K139: true only when every step from `from` to `head` is a two-parent merge of the base branch whose tree is exactly
+ *  git's own merge of the two (no conflict solved and nothing edited by hand). Anything unreadable is false. */
+export function cleanBaseMerges(git, from, head, base) {
+  try {
+    let at = head;
+    for (let n = 0; n < 50 && at !== from; n++) {
+      const [, first, other, more] = git('rev-list', '--parents', '-n', '1', at).trim().split(/\s+/);
+      if (!other || more) return false;
+      git('merge-base', '--is-ancestor', other, base); // throws unless the merged side is already on the base
+      if (git('merge-tree', '--write-tree', first, other).trim() !== git('rev-parse', `${at}^{tree}`).trim()) return false;
+      at = first;
+    }
+    return at === from;
+  } catch { return false; }
+}
+
 /**
  * The three gates' findings for one pull request (pure). pr: { head: { sha }, body }; files: GitHub's PR files
  * ({ filename, previous_filename, status, patch, deletions }); commits: GitHub's PR commits; kitManaged: the
  * base branch's `.harness/kit.lock.json` file list.
  * Returns { judge: [why], identity: [why], 'pre-pr': [why], touched, weakened }.
  */
-export function judgeFindings({ pr, files, commits, kitManaged = [], reviews: ghReviews = [] }) {
+export function judgeFindings({ pr, files, commits, kitManaged = [], reviews: ghReviews = [], screens = [], batched = false, changedSince = () => null, onlyBaseMerges = () => false }) {
   // a bot's pull request that only moves kit-managed files (a kit update) was judged where the kit was released;
   // under .harness/ that includes the lock itself and tools the update adds (the base lock cannot list them), never the profile
   const bot = pr?.user?.type === 'Bot';
@@ -172,14 +197,30 @@ export function judgeFindings({ pr, files, commits, kitManaged = [], reviews: gh
   const short = head.slice(0, 7);
   const touched = [...new Set(files.flatMap((f) => [f.filename, f.previous_filename]).filter((p) => p && JUDGE.test(p) && !(bot && (kit.has(p) || (/^\.harness\//.test(p) && p !== '.harness/profile.json')))))];
   const weakened = files.filter((f) => weakens(f) > 0).map((f) => f.filename);
-  const { reviews, ran, verified } = records(pr?.body);
-  const out = { judge: [], judgeEnforce: [], identity: [], 'pre-pr': [], stamp: [], touched, weakened };
+  const { reviews, ran, verified, looks } = records(pr?.body);
+  const out = { judge: [], judgeEnforce: [], identity: [], 'pre-pr': [], stamp: [], look: [], styles: [], touched, weakened };
+  // K134: a change to a screen was looked at, and no screen file changed since
+  const shown = files.filter((f) => isScreen(f.filename, screens) || (f.previous_filename && isScreen(f.previous_filename, screens))).map((f) => f.filename);
+  // every author, an App's landing batch too; where the base profile batches (K128), the batch is the release
+  if (shown.length && (!batched || /^land\//.test(pr?.head?.ref || ''))) {
+    const what = `this change touches a screen (${shown.slice(0, 3).join(', ')}${shown.length > 3 ? ' and more' : ''})`;
+    const last = looks[looks.length - 1];
+    if (!last) out.look.push(`${what}, and its description has no \`Look: ${short} PASS\` line: .harness/screen-look.md`);
+    else if (last.verdict === 'HOLD') out.look.push(`${what}, and the look at ${last.sha.slice(0, 7)} says HOLD: fix what it names and look again`);
+    else if (last.verdict === 'AFTER' && !last.why) out.look.push(`${what}; \`Look: AFTER\` needs why the release cannot wait`);
+    else if (last.verdict === 'PASS' && !head.startsWith(last.sha)) {
+      const at = commits.map((c) => String(c.sha).toLowerCase()).find((s) => s.startsWith(last.sha));
+      // unknown (no checkout, or the commit is not this pull request's) asks for a new look
+      if (!at || changedSince(at, head) !== false) out.look.push(`${what}, and screens changed after the look at ${last.sha.slice(0, 7)}: look at ${short}`);
+    }
+  }
   if (touched.length || weakened.length) {
     const what = [touched.length ? `changes what judges it (${touched.slice(0, 5).join(', ')}${touched.length > 5 ? ' and more' : ''})` : '',
       weakened.length ? `removes checks from or deletes tests (${weakened.slice(0, 5).join(', ')})` : ''].filter(Boolean).join(' and ');
     const last = reviews[reviews.length - 1];
     if (!last) out.judge.push(`this change ${what}, and its description has no \`Review: ${short} PASS\` line from a reviewer who did not build it`);
-    else if (!head.startsWith(last.sha)) out.judge.push(`this change ${what}; its last review (${last.sha.slice(0, 7)} ${last.verdict}) is of an older commit, and a new commit voids it: review ${short}`);
+    // K139: a pass still holds when all that came after it is the base merged in cleanly, nothing edited by hand
+    else if (!head.startsWith(last.sha) && !(last.verdict === 'PASS' && commits.some((c) => { const s = String(c.sha).toLowerCase(); return s.startsWith(last.sha) && onlyBaseMerges(s, head); }))) out.judge.push(`this change ${what}; its last review (${last.sha.slice(0, 7)} ${last.verdict}) is of an older commit, and a new commit voids it: review ${short}`);
     else if (last.verdict !== 'PASS') out.judge.push(`this change ${what}, and the review of ${short} says BLOCK`);
     // enforce takes no line the author can write: only an approving GitHub review of the head commit by
     // another account (a new commit voids it, since its commit_id no longer matches)
@@ -248,7 +289,23 @@ async function judgeCmd() {
   const [pr, files, commits] = await Promise.all([get(`/repos/${repo}/pulls/${n}`), all(`/repos/${repo}/pulls/${n}/files`, 30), all(`/repos/${repo}/pulls/${n}/commits`, 3)]);
   if (!Number.isInteger(pr.commits) || pr.commits !== commits.length) throw new Error(`the PR has ${pr.commits} commits but GitHub listed ${commits.length}; refusing to judge it in part`);
   const reviews = gateMode(profile, 'judge') === 'enforce' ? await all(`/repos/${repo}/pulls/${n}/reviews`, 3) : [];
-  const f = judgeFindings({ pr, files, commits, kitManaged, reviews });
+  const screens = Array.isArray(profile.screens?.paths) ? profile.screens.paths : [];
+  const batched = profile.landing?.batches === true;
+  const dir = opt('--dir');
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 });
+  const changedSince = (from, to) => {
+    if (!dir) return null;
+    try { return git('diff', '--name-only', '--no-renames', '-z', from, to).split('\0').some((p) => p && isScreen(p, screens)); } catch { return null; }
+  };
+  const onlyBaseMerges = (from, head) => !!dir && cleanBaseMerges(git, from, head, pr.base.sha);
+  const f = judgeFindings({ pr, files, commits, kitManaged, reviews, screens, batched, changedSince, onlyBaseMerges });
+  if (dir && screens.length && gateMode(profile, 'styles') !== 'off' && files.some((x) => isScreen(x.filename, screens))) {
+    // against where the branch left its base, so what others merged since is not counted against it
+    try {
+      const from = git('merge-base', pr.base.sha, pr.head.sha).trim();
+      f.styles = rises(countAt(dir, from, screens), countAt(dir, pr.head.sha, screens));
+    } catch (e) { f.styles = [`the screen files could not be counted, so nothing shows the counts did not rise: ${plain(e.message)}`]; }
+  }
   f.judge = gateMode(profile, 'judge') === 'enforce' ? f.judgeEnforce : f.judge;
   const { reasons } = records(pr?.body);
   // blocks so far: earlier heads of this pull request whose harness-guard check failed (read only when an enforce gate finds something)
@@ -263,7 +320,9 @@ async function judgeCmd() {
   let blocked = 0;
   const failed = [];
   for (const gate of GATES) {
-    const mode = gateMode(profile, gate);
+    let mode = gateMode(profile, gate);
+    // a red batch is closed and split by `land`, before anyone could look: on a batch the look only warns
+    if (gate === 'look' && mode === 'enforce' && batched && /^land\//.test(pr.head?.ref || '')) mode = 'observe';
     if (mode === 'off') { console.log(`guard: ${gate} is off`); continue; }
     if (!f[gate].length) { console.log(`guard: ${gate} (${mode}) passes`); summary(`- ${gate} (${mode}): passes.`); continue; }
     const reason = reasons.filter((r) => r.gate === gate).map((r) => r.why).pop() || '';

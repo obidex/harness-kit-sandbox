@@ -34,7 +34,7 @@ const W = { input: 1, read: 0.1, cw5m: 1.25, cw1h: 2, output: 5 };
 
 // ---------- reading the transcripts ----------
 
-function walk(dir, out = []) {
+export function walk(dir, out = []) {
   let names = [];
   try { names = readdirSync(dir); } catch { return out; }
   for (const n of names) {
@@ -70,9 +70,12 @@ export function jsonAt(s, start) {
   return null;
 }
 
-function resultText(content) {
+export function resultText(content) {
   const t = textOf(content);
-  const m = /^\s*(<[^>]+>\s*)*Error: result /.test(t) ? t.match(/Output has been saved to (\S+?\/tool-results\/\S+?\.txt)/) : null;
+  // a long result is kept in a file: older sessions say "Error: result … Output has been saved to <file>",
+  // newer ones "<persisted-output> Output too large (…). Full output saved to: <file>"
+  const m = /^\s*(<[^>]+>\s*)*Error: result /.test(t) ? t.match(/Output has been saved to (\S+?\/tool-results\/\S+?\.txt)/)
+    : /^\s*<persisted-output>\s*Output too large/.test(t) ? t.match(/Full output saved to: (\S+?\/tool-results\/\S+?\.txt)/) : null;
   if (m && existsSync(m[1])) { try { return readFileSync(m[1], 'utf8'); } catch { return t; } }
   return t;
 }

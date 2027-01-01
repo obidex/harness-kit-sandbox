@@ -2,12 +2,12 @@
 // ci-repeats — where a repository's runner time goes, and how much of it tested nothing new (K078;
 // definitions in .harness/metrics.md §4). No model call, no imports outside Node, only reads.
 //
-//   node .harness/tools/ci-repeats.mjs --repo owner/name [--repo …] [--days 7] [--now ISO] [--max-calls 1500] [--json|--md]
+//   node .harness/tools/ci-repeats.mjs --repo owner/name [--repo …] [--days 7] [--now ISO] [--max-calls 1500] [--waste-limit 15] [--json|--md]
 //        reads GitHub itself (GH_TOKEN; GITHUB_API_URL for a stand-in): the runs of the window day by day, then each
 //        finished run's jobs, every attempt. One call per run: a busy week of six repositories is several thousand
 //        calls, so --max-calls stops it early and names the result partial (GitHub's hourly limit is shared with
 //        every other agent on the same account: a host that already reads the jobs hands them over instead).
-//   node .harness/tools/ci-repeats.mjs --runs FILE --jobs FILE [--pulls FILE] [--days 7] [--now ISO] [--json|--md]
+//   node .harness/tools/ci-repeats.mjs --runs FILE --jobs FILE [--pulls FILE] [--days 7] [--now ISO] [--waste-limit 15] [--json|--md]
 //        the same numbers from a host's own records (tab-separated, no header; a field never holds a tab):
 //          runs: repo id attempt workflow event conclusion created updated head_sha tree pr head_branch author message
 //          jobs: repo run_id attempt name runner started completed conclusion
@@ -28,6 +28,8 @@
 //   change     a pull request's own new content
 //   other      everything a change did not start (schedules, issues, comments, dispatches, workflow_run)
 // A push to another branch is a change (or a repeat of one, by its tree); a merge queue's run is main.
+// Waste (K126) = same + retry + bot + base: runner time that tested no new content of its own; its share is of the
+// total (every cause). --waste-limit P marks each repository over or under P percent; a report, never a gate (exit 0).
 // Avoidable = same + bot. "Cancelled" is a flag on any of them, never a cause of its own, so the causes add
 // up to the total exactly. Ready to green: per pull request merged in the window, from the first run on its
 // last own commit to the moment the newest run of each workflow on its merged head had finished green.
@@ -50,6 +52,9 @@ export const FIRST_CAUSE_NAMES = Object.freeze({ product: 'product defect', flak
 const ON_PURPOSE = /\[expect-fail\]|\bexpected to fail\b|\bdeliberately fail|\bfails on purpose\b/i;
 const OK = new Set(['success', 'skipped', 'neutral']);
 export const AVOIDABLE = ['same', 'bot'];
+export const WASTE = ['same', 'retry', 'bot', 'base'];
+/** The daily waste limit, in percent of all runner time (metrics.md §4, K126). */
+export const WASTE_LIMIT = 15;
 export const PR_EVENTS = new Set(['pull_request', 'pull_request_target']);
 export const MAX_CALLS = 1500;
 const DAY = 86400000;
@@ -171,6 +176,7 @@ export function analyse(runs, { start, end, base = null, check = null, pulls = [
   const total = CAUSES.reduce((s, c) => s + totals[c].minutes, 0);
   const avoidable = AVOIDABLE.reduce((s, c) => s + totals[c].minutes, 0);
   const cancelled = CAUSES.reduce((s, c) => s + totals[c].cancelled, 0);
+  const waste = WASTE.reduce((s, c) => s + totals[c].minutes, 0);
   const ci = total - totals.other.minutes;
 
   // merged pull requests: ready to green, and runs of the main check per merged change
@@ -213,6 +219,7 @@ export function analyse(runs, { start, end, base = null, check = null, pulls = [
     avoidablePerWeek: week(avoidable),
     repeatShare: ci > 0 ? r1((100 * (totals.same.minutes + totals.retry.minutes + totals.bot.minutes + totals.base.minutes)) / ci) : null,
     avoidableShare: ci > 0 ? r1((100 * avoidable) / ci) : null,
+    waste: { hours: r1(waste / 60), perWeek: week(waste), share: total > 0 ? r1((100 * waste) / total) : null },
     merged, mergedPerDay: r1(merged / days),
     firstPass: fp,
     readyToGreen: { measured: greens.length, medianMinutes: r1(median(greens)), p90Minutes: r1(pctl(greens, 0.9)) },
@@ -346,14 +353,17 @@ export function fromTsv(runsText, jobsText, pullsText = '') {
 
 // --- output -----------------------------------------------------------------------------------------
 const n1 = (x) => (x === null || x === undefined ? '?' : String(x));
+/** Whether a repository's waste share is over the limit: 'over', 'under', or null (no limit given, or nothing read). */
+export const overLimit = (m, limit) => (limit === null || limit === undefined || m.error || m.waste?.share === null || m.waste?.share === undefined ? null : m.waste.share > limit ? 'over' : 'under');
+const wasteCell = (m, limit) => `${n1(m.waste?.perWeek)} (${n1(m.waste?.share)}%)${overLimit(m, limit) ? `, ${overLimit(m, limit)} ${limit}%` : ''}`;
 /** Markdown, counts only (safe for a public page): no titles, names or messages. */
-export function render(results, { days = 7 } = {}) {
+export function render(results, { days = 7, wasteLimit = null } = {}) {
   const lines = [
-    '| Repository | Avoidable runner-hours a week | Ready to green (median; p90) | Check runs per merged change | Merged a day | Runner-hours: same · retry · bot · base · main · change · other | Cancelled hours (flag) | First pass (green of ready; the rest by cause: product · unreliable test · infrastructure · old finding) |',
-    '|---|---|---|---|---|---|---|---|',
-    ...results.map((m) => m.error ? `| ${m.repo} | ? | ? | ? | ? | ? | ? | ? |` : `| ${m.repo} | ${n1(m.avoidablePerWeek)} (${n1(m.avoidableShare)}% of CI) | ${m.readyToGreen.measured ? `${n1(m.readyToGreen.medianMinutes)} min; ${n1(m.readyToGreen.p90Minutes)} min (${m.readyToGreen.measured})` : '-'} | ${n1(m.checkRunsPerMerge.median)} (${m.check || '?'}) | ${n1(m.mergedPerDay)} | ${CAUSES.map((c) => n1(m.hours[c])).join(' · ')} | ${n1(m.hours.cancelled)} | ${m.firstPass?.ready ? `${n1(m.firstPass.rate)}% (${m.firstPass.green}/${m.firstPass.ready}); ${FIRST_CAUSES.map((c) => m.firstPass.causes[c]).join(' · ')}` : '-'} |`),
+    '| Repository | Avoidable runner-hours a week | Ready to green (median; p90) | Check runs per merged change | Merged a day | Runner-hours: same · retry · bot · base · main · change · other | Cancelled hours (flag) | First pass (green of ready; the rest by cause: product · unreliable test · infrastructure · old finding) | Waste: runner-hours a week (share of all) |',
+    '|---|---|---|---|---|---|---|---|---|',
+    ...results.map((m) => m.error ? `| ${m.repo} | ? | ? | ? | ? | ? | ? | ? | ? |` : `| ${m.repo} | ${n1(m.avoidablePerWeek)} (${n1(m.avoidableShare)}% of CI) | ${m.readyToGreen.measured ? `${n1(m.readyToGreen.medianMinutes)} min; ${n1(m.readyToGreen.p90Minutes)} min (${m.readyToGreen.measured})` : '-'} | ${n1(m.checkRunsPerMerge.median)} (${m.check || '?'}) | ${n1(m.mergedPerDay)} | ${CAUSES.map((c) => n1(m.hours[c])).join(' · ')} | ${n1(m.hours.cancelled)} | ${m.firstPass?.ready ? `${n1(m.firstPass.rate)}% (${m.firstPass.green}/${m.firstPass.ready}); ${FIRST_CAUSES.map((c) => m.firstPass.causes[c]).join(' · ')}` : '-'} | ${wasteCell(m, wasteLimit)} |`),
     '',
-    `Last ${days} days. Causes and limits: the kit's \`.harness/metrics.md\` §4. Avoidable = same + bot. "?" means not read, never zero.`,
+    `Last ${days} days. Causes and limits: the kit's \`.harness/metrics.md\` §4. Waste = same + retry + bot + base${wasteLimit === null ? '' : `, limit ${wasteLimit}%`}. Avoidable = same + bot. "?" means not read, never zero.`,
   ];
   const notes = results.flatMap((m) => [...(m.partial || []).map((p) => `${m.repo}: partial, ${p}`), ...(m.error ? [`${m.repo}: ${m.error}`] : [])]);
   if (notes.length) lines.push('', ...notes.map((x) => `- ${x.replace(/\|/g, '/')}`));
@@ -366,6 +376,8 @@ async function main() {
   const one = (k) => all(k)[0];
   const days = Number(one('--days') || 7);
   if (!(days > 0 && days <= 31)) { console.error('ci-repeats: --days is 1 to 31'); process.exit(2); }
+  const wasteLimit = args.includes('--waste-limit') ? Number(one('--waste-limit')) : null;
+  if (wasteLimit !== null && !(wasteLimit >= 0 && wasteLimit <= 100)) { console.error('ci-repeats: --waste-limit is a percent, 0 to 100'); process.exit(2); }
   const end = one('--now') ? Date.parse(one('--now')) : Date.now();
   const start = end - days * DAY;
   const results = [];
@@ -375,14 +387,16 @@ async function main() {
     for (const [repo, runs] of byRepo) results.push({ repo, ...analyse(runs, { start, end }), partial: [] });
   } else {
     const repos = all('--repo');
-    if (!repos.length || repos.some((r) => !/^[\w.-]+\/[\w.-]+$/.test(r))) { console.error('usage: ci-repeats.mjs --repo owner/name [--repo …] | --runs FILE --jobs FILE  [--days 7] [--now ISO] [--max-calls N] [--json]'); process.exit(2); }
+    if (!repos.length || repos.some((r) => !/^[\w.-]+\/[\w.-]+$/.test(r))) { console.error('usage: ci-repeats.mjs --repo owner/name [--repo …] | --runs FILE --jobs FILE  [--days 7] [--now ISO] [--max-calls N] [--waste-limit P] [--json]'); process.exit(2); }
     const budget = { left: Number(one('--max-calls') || MAX_CALLS) };
     for (const repo of repos) {
       try { const { runs, base, pulls, partial } = await readRepo(repo, { start, end, budget }); results.push({ repo, ...analyse(runs, { start, end, base, pulls }), partial }); }
       catch (e) { results.push({ repo, error: e.message, partial: [] }); }
     }
   }
-  console.log(args.includes('--json') ? JSON.stringify(results, null, 2) : render(results, { days }));
+  // the limit marks each repository; it never changes the exit code (a report, not a gate)
+  if (wasteLimit !== null) for (const m of results) if (!m.error) m.waste.limit = { percent: wasteLimit, state: overLimit(m, wasteLimit) };
+  console.log(args.includes('--json') ? JSON.stringify(results, null, 2) : render(results, { days, wasteLimit }));
   if (!results.length || results.every((m) => m.error)) process.exit(1);
 }
 

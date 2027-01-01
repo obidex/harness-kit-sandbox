@@ -12,11 +12,14 @@
 //   "verify": { "features": "docs/features.md",
 //               "checks": [ { "id": "screen", "paths": ["screen/**"], "run": "node tools/test-screen.mjs",
 //                             "shows": "every page answers and reads its data" } ] }
+// A repository that installs no kit has no profile: it keeps the same object, `{ "features", "checks" }`, in
+// `.claude/skills/verify/checks.json` (K129).
 // `select` reads what this change touched (the commits since the default branch, the index, the working tree,
 // untracked files) and names the checks whose paths match; `run` runs them (`--all` every check, `--id` one),
 // each `--repeat` times (default 1): a check that passes and fails across repeats is FLAKY, never green.
 // It ends `Verified: <sha> <ids> OK` (with `+dirty` when the tree is not committed), or exits 1.
-// `--repeat 20 --all` is the steadiness proof a project's verify needs once (stage 2: 20 runs, no flake).
+// A new check is proved by one run, and by failing without the change (C08, C31; K135). `--repeat` is for hunting a
+// check suspected of being flaky, never a proof a project owes.
 // Each pass prints its line as it ends (`verify: <id> pass <k> of <N> PASS|FAIL in <s> s`), written at once, so
 // a run its job's time cap cancels still shows the passes that finished (K096).
 //
@@ -30,6 +33,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { plainFail } from './lib.mjs';
 
+/** Where a repository without a profile keeps the profile's `verify` object. */
+export const OWN_CHECKS = '.claude/skills/verify/checks.json';
 /** A path glob (`*` inside a segment, `**` across segments, a trailing `/` for a folder) as a RegExp. */
 export function globRe(glob) {
   let g = String(glob).trim().replace(/^\.\//, '');
@@ -121,7 +126,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const git = (args) => { try { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
   const fail = (line) => { plainFail('verify', line); process.exit(1); };
   let profile = null;
-  try { profile = JSON.parse(readFileSync(join(root, '.harness/profile.json'), 'utf8')); } catch { fail('the profile .harness/profile.json is missing or not JSON'); }
+  // a repository with no profile (it installs no kit) keeps the same object beside its verify skill (K129)
+  const own = existsSync(join(root, '.harness/profile.json')) || !existsSync(join(root, OWN_CHECKS)) ? '.harness/profile.json' : OWN_CHECKS;
+  try { profile = JSON.parse(readFileSync(join(root, own), 'utf8')); } catch { fail(own === OWN_CHECKS ? `${OWN_CHECKS} is not JSON` : 'the profile .harness/profile.json is missing or not JSON'); }
+  if (own === OWN_CHECKS) profile = { verify: profile };
   const { checks, problems } = checksOf(profile);
   if (problems.length) fail(problems.join('; '));
   const cmd = argv[0];

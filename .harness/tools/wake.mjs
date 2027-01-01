@@ -34,7 +34,7 @@
 //                                         the fire_trigger call after a START failed (same --issue, within
 //                                         30 minutes of that START): releases the claim,
 //                                         marks the start failed and leaves the `wake` label on the issue
-//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>] [--next <n>[,<m>]]
+//   node .harness/tools/wake.mjs ended --repo owner/name [--keep <n>] [--next <n>[,<m>]] [--feed <file> | --feed-git <clone>] [--chain]
 //                                         the run's last step (K100): posts "Run ended" on the STATE issue;
 //                                         the job (issue_comment) then releases the claim itself and starts
 //                                         the next queued wake. For a run whose own label removal is refused.
@@ -43,7 +43,24 @@
 //                                         --keep names it (the run asks for one more run on the same issue)
 //                                         --next (run end names the next item): the run puts `wake` on its
 //                                         next ranked item(s) first, and the job starts that one next
+//                                         (K118: the usage guard holds it near a limit; --feed or --feed-git adds
+//                                         the status feed's allowances and runners to GitHub's budget)
 //                                           WAKE-END: OK …       recorded;  WAKE-END: REFUSED …  not recorded
+//                                         --chain (K127): then the chain below, in the same call; WAKE-NEXT is the last line
+//   node .harness/tools/wake.mjs gate --repo owner/name [--inbox-repos owner/name[,…]] [--dry]
+//                                         K127, one start path: the first step of every run of a project whose run task
+//                                         has its own clock. Its last line is what the run obeys:
+//                                           WAKE-GATE: START …    go on as the run (it wrote "Run started", which spends the ask)
+//                                           WAKE-GATE: NOTHING …  a run is on, the cap is reached, or nothing asked: write nothing, end
+//                                           WAKE-GATE: OFF …      wakes are paused (`wake-paused`): write nothing, end
+//                                           WAKE-GATE: FAILED …   a read failed (exit 1): tell the coordinator, end
+//                                         --inbox-repos adds repositories whose queued inbox requests count (the --repo always does)
+//   node .harness/tools/wake.mjs next --repo owner/name [--dry]
+//                                         K127: after the run's "Run ended", the job's own decision on it (decide, `ended`), taken
+//                                         by the run itself; on START it writes a hand-off receipt marked `chain`:
+//                                           WAKE-NEXT: START <trig id> …  call fire_trigger once with that id and no text
+//                                           WAKE-NEXT: NOTHING …          nothing to chain, a cap or a stop: end
+//                                           WAKE-NEXT: FAILED …           a read failed (exit 1)
 //
 // The contract (.harness/wake.md):
 // - A wake is the label `wake` on an issue or pull request, never a comment. Anyone with triage on the
@@ -74,7 +91,8 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghClient, ghPages } from './lib.mjs';
-import { guard } from './budget.mjs';
+import { guard, loadFeed } from './budget.mjs';
+import { viaProxy } from './inbox.mjs';
 
 export const WAKE = 'wake';
 export const CLAIM = 'coordinator-running';
@@ -87,7 +105,7 @@ export const HANDOFF_MARK = '<!-- wake-handoff ';      // + JSON + ' -->': a rec
 export const HANDOFF_FAIL_MARK = '<!-- wake-handoff-fail -->';   // that start did not happen
 export const BACKOFF_MARK = '<!-- wake-backoff -->';   // K064: the job's receipt is no start: a hand-off it had not read keeps the run (a note; no count reads it)
 export const HANDOFF_RULE = 'K064';                    // in a hand-off receipt: its sender keeps a start against a late job receipt, and the job backs off
-export const RUN_TASK_FILE = '.github/wake.json';     // in the receiving repository: { "runTask": "trig_…", "dailyCap": n }: its coordinator-run scheduled task, and its daily cap where lowered
+export const RUN_TASK_FILE = '.github/wake.json';     // in the receiving repository: { "runTask": "trig_…", "dailyCap": n, "startMark": "…" }: its coordinator-run scheduled task, its daily cap where lowered, and its runs' own first comment (K127)
 export const EMPTY_MARK = '<!-- wake-backstop-empty -->';
 export const STUCK_MARK = '<!-- wake-stuck ';          // + JSON + ' -->': the backstop stopped on no progress
 export const WAKE_MARKS = '<!-- wake-';               // K094: every mark this job writes starts so; an edited comment counts only with it
@@ -110,6 +128,13 @@ export const KEEP_MARK = '<!-- wake-keep ';            // K111: + JSON array of 
 export const SPENT_MARK = '<!-- wake-spent -->';       // K111: the job's note on an issue whose wake a run spent
 export const START_WINDOW_MIN = 15;  // K057: a label-started run works only within this long of the job's receipt
 export const LEDGER_DAYS = 30;       // how far back the receipts are read
+export const CHAIN_VIAS = ['next', 'queue'];   // K127: a hand-off receipt's `chain`: the run that ended started its successor itself, for a named next item or the queue
+export const GATE_LIVE_MIN = 120;    // K127: a run that started this recently and wrote no "Run ended" is on: a gate start ends quietly
+export const GATE_ASK_MIN = 300;     // K127: a start receipt (job, hand-off, chain) this recent that no run took yet is still owed: live plus one 3-hour clock period, so a
+                                     // run that ended late hides no ask; after a run that never ended an ask has no age limit
+export const GATE_OUTSIDE_MARK = '<!-- wake-gate-outside -->';   // K127: in a gate's "Run started": no chain receipt started this run, so it breaks a chain
+export const CHAIN_WINDOW_H = 24;    // K127: chain links older than this no longer count toward CHAIN_STOP for a run's own chain
+export const INBOX_LATE_MIN = 30;    // K127: a queued inbox request this old that no run started after starts a run (R030's 30 minutes)
 const HOUR = 3600e3, DAY = 24 * HOUR;
 
 /** The daily cap: WAKE_DAILY_CAP may lower it, never raise it; anything unreadable is the ceiling. */
@@ -143,7 +168,7 @@ export function ledger(comments, { writers = new Set() } = {}) {
     const b = String(c.body || ''), at = Date.parse(c.created_at);
     // a hand-off receipt (K056) is written by a session, under the account the project's sessions act as:
     // it counts when its author may write to the repository, and only then. Edited later, it still counts.
-    if (b.startsWith(HANDOFF_MARK)) { if (byWriter(c, writers)) { const j = json(b, HANDOFF_MARK); out.push({ kind: 'fire', at, issue: Number.isInteger(j.issue) ? j.issue : null, via: 'handoff', sig: '', id: c.id ?? null, seen: Number.isInteger(j.seen) ? j.seen : null, rule: j.rule === HANDOFF_RULE ? HANDOFF_RULE : null }); } continue; }
+    if (b.startsWith(HANDOFF_MARK)) { if (byWriter(c, writers)) { const j = json(b, HANDOFF_MARK); out.push({ kind: 'fire', at, issue: Number.isInteger(j.issue) ? j.issue : null, via: 'handoff', sig: '', id: c.id ?? null, seen: Number.isInteger(j.seen) ? j.seen : null, rule: j.rule === HANDOFF_RULE ? HANDOFF_RULE : null, ...(CHAIN_VIAS.includes(j.chain) ? { chain: j.chain } : {}) }); } continue; }
     // a failed start names the receipt it released (K064): a released start keeps nothing against the job
     if (b.startsWith(HANDOFF_FAIL_MARK)) { if (byWriter(c, writers)) { const m = b.match(/<!-- released (\{.*?\}) -->/); let rel = null; try { rel = m ? JSON.parse(m[1]).id : null; } catch { /* none */ } out.push({ kind: 'fail', at, via: 'handoff', id: c.id ?? null, released: Number.isInteger(rel) ? rel : null }); } continue; }
     if (!byJob(c)) continue;
@@ -180,6 +205,10 @@ export const chainLength = (fires) => {
   let n = 0;
   for (let i = fires.length - 1; i >= 0; i--) {
     const f = fires[i];
+    // K127: a run that chained its successor itself writes a hand-off receipt marked `chain`: from the queue it is a
+    // link like the job's `queue` start, for a named next item it is like the job's `next` start
+    if (f.chain === 'queue') { n++; continue; }
+    if (f.chain === 'next') continue;
     if (f.via === 'queue' || (f.via === 'backstop' && f.issue != null) || f.via === 'edited') n++;
     else if (f.via === 'backstop' || f.via === 'next') continue;   // a stale-work run, or one a run named as its next, neither extends nor ends a chain
     else break;
@@ -216,7 +245,7 @@ export function afterRun(open, next = []) {
  *  in: { event, label, issue: { number, open, labels, isState } | null, claim, paused, backstopOff,
  *        ledger, queue: [n] (issues stopped for good left out), work: [items], now, cap }
  *  out: { act: fire|release|empty|stuck|pause|stop-item|capped|none, why, target, via, sig, items, clearClaim, last, n } */
-export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false, ended = false, spent = null, next = [] }) {
+export function decide({ event, label, issue = null, claim = false, paused = false, backstopOff = false, ledger: led = [], queue = [], work = [], now = Date.now(), cap = DAILY_CAP, unanswered = false, ended = false, spent = null, next = [], chainFrom = -Infinity }) {
   // K111: a wake the run that just ended spent (spentWake) is no queued wake: it never starts that run again
   if ((event === 'ended' || event === 'unlabeled') && spent != null) queue = queue.filter((n) => n !== spent);
   const fires = led.filter((e) => e.kind === 'fire');
@@ -286,7 +315,7 @@ export function decide({ event, label, issue = null, claim = false, paused = fal
     if (paused) return { act: 'none', why: `wakes are paused (${PAUSED}); only a run started by hand lifts it`, target };
     const fails = failStreak(led);
     if (fails >= STUCK_STOP) return { act: 'pause', why: `the last ${fails} starts failed`, target };
-    if (via === 'queue' && chainLength(fires) >= CHAIN_STOP) return { act: 'pause', why: `${CHAIN_STOP} runs in a row were started only by hand-offs between runs`, target };
+    if (via === 'queue' && chainLength(fires.filter((f) => f.at > chainFrom)) >= CHAIN_STOP) return { act: 'pause', why: `${CHAIN_STOP} runs in a row were started only by hand-offs between runs`, target };
   }
   if (recent.length >= cap) return { act: 'capped', why: `the daily cap is reached (${recent.length} of ${cap} runs in 24 h)`, target };
   if (target != null && total(target) >= ISSUE_TOTAL) return { act: 'stop-item', why: `#${target} already started ${total(target)} runs in ${LEDGER_DAYS} days`, target, items: [target] };
@@ -422,7 +451,7 @@ export function payload({ repo, why, target, stateIssue, work = [] }) {
     ...(work.length ? [`Stale work the backstop saw: ${work.map((n) => `#${n}`).join(' ')} (move each, or record why it waits).`] : []),
     `STATE: https://github.com/${repo}/issues/${stateIssue} (read it first, write it last).`,
     `Handle every open issue labelled \`${WAKE}\` (remove the label once handled), then remove \`${CLAIM}\` from #${stateIssue} as the very last step (if that is refused, run \`node .harness/tools/wake.mjs ended --repo ${repo}\` instead).`,
-    `If ranked work remains on the board and no \`${WAKE}\` is queued, end with \`node .harness/tools/wake.mjs ended --repo ${repo} --next <top ranked open item>\` instead, so the next run starts at once.`].join('\n');
+    `If work the owner's current plan ranks remains and no \`${WAKE}\` is queued, end with \`node .harness/tools/wake.mjs ended --repo ${repo} --next <top planned open item>\` instead, so the next run starts at once.`].join('\n');
 }
 
 // --- GitHub -----------------------------------------------------------------------------------------
@@ -777,6 +806,108 @@ export function keepsStart(mine, fires) {
   return !near.some((f) => f.at < me.at || (f.at === me.at && Number(f.id) < Number(mine)));
 }
 
+// --- K127: one start path. A project's run task has its own clock; its first step is the gate, its last the chain -----
+
+/** K127: the receiver's own run-start mark (`startMark` in RUN_TASK_FILE): a comment whose body starts with this text,
+ *  by an account that may write, is a run's start, beside USED_MARK. Plain text of 3 to 80 characters, else none. */
+export function startMarkOf(text) {
+  let v = null;
+  try { v = JSON.parse(text)?.startMark; } catch { return null; }
+  return typeof v === 'string' && v.trim().length >= 3 && v.trim().length <= 80 && !v.includes('\n') ? v.trim() : null;
+}
+
+/** K127: when runs started (USED_MARK, or the receiver's own start mark), which of those a gate started with no chain
+ *  receipt among its asks (GATE_OUTSIDE_MARK: an outside start, which breaks a chain), and when a run said it ended
+ *  (ENDED_MARK), in ms, oldest first; only comments by an account that may write. Pure. */
+export function runMarks({ comments = [], writers = new Set(), startMark = null }) {
+  const starts = [], ends = [], outside = [];
+  for (const c of comments) {
+    if (!writer(c, writers)) continue;
+    const b = String(c.body || '').trimStart(), at = Date.parse(c.created_at);
+    if (!Number.isFinite(at)) continue;
+    if (b.startsWith(USED_MARK) || (startMark && b.startsWith(startMark))) { starts.push(at); if (b.startsWith(USED_MARK) && b.includes(GATE_OUTSIDE_MARK)) outside.push(at); }
+    else if (b.startsWith(ENDED_MARK)) ends.push(at);
+  }
+  return { starts: starts.sort((a, b) => a - b), ends: ends.sort((a, b) => a - b), outside: outside.sort((a, b) => a - b) };
+}
+
+/** K127: the start receipts that are asks: every receipt (the job's, a hand-off's, a chain's) that was not marked
+ *  failed or released, edited ones left out. A job receipt is failed when the job's next mark after it is a fail mark;
+ *  a hand-off's or chain's when a fail mark names it released. { at, issue, via, chain, id }, oldest first. Pure. */
+export function receiptAsks(led = []) {
+  const out = [];
+  led.forEach((e, i) => {
+    if (e.kind !== 'fire' || e.via === 'edited') return;
+    if (e.via === 'handoff') { if (led.some((f) => f.kind === 'fail' && f.via === 'handoff' && e.id != null && f.released === e.id)) return; }
+    else if (led.slice(i + 1).find((f) => (f.kind === 'fire' && f.via !== 'handoff') || (f.kind === 'fail' && f.via !== 'handoff'))?.kind === 'fail') return;
+    out.push({ at: e.at, issue: e.issue ?? null, via: e.via, chain: e.chain ?? null, id: e.id ?? null });
+  });
+  return out;
+}
+const askKey = (a) => `${a.chain ? 'chain' : a.via === 'handoff' ? 'handoff' : 'job'}${a.issue != null ? `:#${a.issue}` : ''}`;
+
+/** K127, the gate: a run's first step, whatever started it (its own clock, the run before it, a hand-off). Pure.
+ *  in: { now, starts, ends (runMarks), asks (receiptAsks), queue: [{ number, wokenAt }] (open `wake` items, not stopped,
+ *        not STATE; wokenAt null when unread), kept: [n] (the last run's "Run ended" keep), inbox: [{ key, createdAt }]
+ *        (queued requests), stopped: [n], paused, fires24h, cap, live, ask, late (minutes) }
+ *  out: { act: start|nothing|off, why, keys }
+ *  off: wakes are paused (`wake-paused`; a person lifts it). nothing: a run started under `live` minutes ago and has not
+ *  ended (it reads the queue, and its end chains the next), or the daily cap is reached. start: an ask no run took yet:
+ *  a receipt newer than the last run start and under `ask` minutes old; a `wake` item labelled after the last run start,
+ *  kept by its end, or left by a run that never ended; a queued inbox request `late` minutes old that no run started
+ *  after. Items are the state itself, so they have no age limit: one run takes them and the next asks again only when
+ *  they are woken again. Otherwise nothing. */
+export function gateDecide({ now = Date.now(), starts = [], ends = [], asks = [], queue = [], kept = [], inbox = [], stopped = [], paused = false, fires24h = 0, cap = DAILY_CAP, live = GATE_LIVE_MIN, ask = GATE_ASK_MIN, late = INBOX_LATE_MIN }) {
+  if (paused) return { act: 'off', why: `wakes are paused (\`${PAUSED}\`); only a person lifts that`, keys: [] };
+  const lastRun = starts.length ? Math.max(...starts) : null, lastEnd = ends.length ? Math.max(...ends) : null;
+  const ended = lastRun != null && lastEnd != null && lastEnd >= lastRun;
+  if (lastRun != null && !ended && now - lastRun < live * 60e3)
+    return { act: 'nothing', why: `a run started ${Math.round((now - lastRun) / 60e3)} minutes ago and has not ended: it reads the queue, and its end chains the next run`, keys: [] };
+  if (fires24h >= cap) return { act: 'nothing', why: `the daily cap is reached (${fires24h} of ${cap} starts in 24 h)`, keys: [] };
+  const keys = [];
+  const died = lastRun != null && !ended;
+  // a run that never ended took nothing written after its start: such an ask has no age limit (it may have hidden a clock start)
+  for (const a of asks) if ((lastRun == null || a.at > lastRun) && (died || now - a.at < ask * 60e3) && !stopped.includes(a.issue)) keys.push(askKey(a));
+  for (const q of queue) if (lastRun == null || died || q.wokenAt == null || q.wokenAt > lastRun || kept.includes(q.number)) keys.push(`wake:#${q.number}`);
+  for (const r of inbox) if (now - r.createdAt >= late * 60e3 && (lastRun == null || lastRun < r.createdAt + late * 60e3)) keys.push(`inbox:${r.key}`);
+  const uniq = [...new Set(keys)];
+  if (uniq.length) return { act: 'start', why: `a start was asked for and no run took it yet: ${uniq.join(' ')}${died ? ' (the last run never said it ended)' : ''}`, keys: uniq };
+  return { act: 'nothing', why: 'no run is on and nothing asked for one', keys: [] };
+}
+
+/** K127, the chain: after a run posted "Run ended", does it start its successor itself? The job's own decision on "Run
+ *  ended" (decide, event `ended`), taken by the run, for a project whose runs start from inside (no job, no holder
+ *  thread). Pure.
+ *  in: { ledger, runStart (ms, this run's start; null when none was recorded), endedAt (ms, its "Run ended" after that
+ *        start; null when none), named: [n] (its next items, open and not stopped), kept: [n], queue: [{ number,
+ *        wokenAt }] (as gateDecide), during: [n|null] (issues of receipts written while it ran, open and not stopped;
+ *        null for one that named none), outside (runMarks: outside starts), paused, cap, now, task (runTask), byLabel }
+ *  out: { act: start|nothing, why, target, chain: next|queue }
+ *  Every cap and stop of decide holds: the daily and per-issue caps, a stop for good, the failed-start pause and the
+ *  chain stop (CHAIN_STOP queue starts in a row since the last outside start and within CHAIN_WINDOW_H; a named next
+ *  item neither extends nor ends a chain, K118). A session
+ *  sets no stop: where the job would pause or stop an item, the chain only ends and the clock takes the rest. */
+export function chainDecide({ ledger: led = [], runStart = null, endedAt = null, named = [], kept = [], queue = [], during = [], outside = [], paused = false, cap = DAILY_CAP, now = Date.now(), task = null, byLabel = false }) {
+  const no = (why) => ({ act: 'nothing', why });
+  if (endedAt == null) return no(`no "Run ended" after this run's start: post it first (\`wake.mjs ended\`)`);
+  if (led.some((e) => e.kind === 'fire' && e.at >= endedAt)) return no('a start was already written after this run ended: one chain per run end, never twice');
+  const fresh = queue.filter((q) => runStart == null || q.wokenAt == null || q.wokenAt > runStart).map((q) => q.number);
+  const q = [...new Set([...named, ...kept, ...fresh, ...during.filter((n) => n != null)])];
+  // the chain stop counts only links after the last outside start (a clock or other gate start no chain receipt asked
+  // for: GATE_OUTSIDE_MARK) and within CHAIN_WINDOW_H, so old links never refuse every later chain
+  const chainFrom = Math.max(now - CHAIN_WINDOW_H * HOUR, ...outside);
+  let d = decide({ event: 'ended', ended: true, claim: false, paused, ledger: led, queue: q, next: named, now, cap, chainFrom });
+  if (d.act === 'none' && !q.length && during.includes(null)) {
+    d = decide({ event: 'handoff', issue: null, paused, ledger: led, now, cap, chainFrom });
+    if (d.act === 'fire') d = { ...d, via: 'queue', why: 'a start asked for while this run was on named no item' };
+  }
+  if (d.act === 'pause' || d.act === 'stop-item') return no(`${d.why}: the chain ends here and the clock start takes the rest (a session sets no stop)`);
+  if (d.act !== 'fire') return no(d.why);
+  if (byLabel) return no(`${RUN_TASK_FILE} says this repository starts by label: its own job starts the next run on "Run ended"`);
+  if (!task) return no(`${RUN_TASK_FILE} names no runTask: the clock start takes the rest`);
+  return { act: 'start', why: d.why, target: d.target ?? null, chain: d.via === 'next' ? 'next' : 'queue' };
+}
+
 /** The STATE issue a hand-off reads: the job's own; else, in a repository whose coordinator keeps one by
  *  hand, the oldest open issue labelled so. Never opened, reopened or written to find it. */
 async function handoffState(repo) {
@@ -885,6 +1016,145 @@ async function runHandoff(repo, { issue, from, failed, dry, task: given }) {
   done('START', `${task} (${repo}${d.target != null ? ` #${d.target}` : ''}): call fire_trigger once with this id and no text (a task that starts a new thread refuses added text; the run reads its queue from the repository); if the call is refused, run handoff again with --failed "<the error>"`);
 }
 
+// --- K127: the gate and the chain, read from GitHub ------------------------------------------------------------------
+const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 400);
+
+/** K127: the receiving repository's RUN_TASK_FILE: '' when it has none (404); any other failed read throws. */
+async function taskFileOf(repo) {
+  try { return Buffer.from((await gh('GET', `/repos/${repo}/contents/${RUN_TASK_FILE}`)).content || '', 'base64').toString('utf8'); }
+  catch (e) { if (e.status === 404) return ''; throw e; }
+}
+
+/** K127: when the newest `wake` label was set on this issue (ms); null when none is listed or the listing is cut off
+ *  (the item then counts as asked: a run too many, never work lost); a failed read throws. */
+async function wokenAtOrThrow(repo, n) {
+  const { items, cut } = await ghPages(gh, `/repos/${repo}/issues/${n}/events`, { max: 10 });
+  if (cut) return null;
+  const t = items.filter((e) => e?.event === 'labeled' && e?.label?.name === WAKE).map((e) => Date.parse(e.created_at)).filter(Number.isFinite);
+  return t.length ? Math.max(...t) : null;
+}
+
+/** K127: the newest "Run ended" by an account that may write, after `after` (ms; null: any), with its keep and next
+ *  marks; null when there is none. Pure. */
+export function endAfter({ comments = [], writers = new Set(), after = null }) {
+  const hit = comments.filter((c) => writer(c, writers) && String(c.body || '').trimStart().startsWith(ENDED_MARK) && (after == null || Date.parse(c.created_at) >= after))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id ?? 0) - (b.id ?? 0)).at(-1);
+  if (!hit) return null;
+  const list = (re) => { const m = String(hit.body).match(re); try { return (m ? JSON.parse(m[1]) : []).filter((n) => Number.isInteger(n) && n > 0); } catch { return []; } };
+  return { at: Date.parse(hit.created_at), keep: list(/<!-- wake-keep (\[[^\]]*\]) -->/), next: list(/<!-- wake-next (\[[^\]]*\]) -->/) };
+}
+
+/** K127: everything the gate and the chain read. The repository's comments (30 days, for the caps) and the STATE
+ *  issue's own (a day, which show a comment the moment it exists, #98), one list. Any failed read throws. */
+async function readRun(repo) {
+  const st = await handoffState(repo);
+  if (!st) throw new Error(`${repo} has no open coordinator state issue (label ${STATE})`);
+  const file = await taskFileOf(repo);
+  const now = Date.now();
+  const byId = new Map();
+  for (const c of [...await recentComments(repo, now), ...await stateComments(repo, st.number, DAY)]) byId.set(c.id ?? `${c.created_at}\n${c.body}`, c);
+  const comments = [...byId.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id ?? 0) - (b.id ?? 0));
+  const writers = await writersOf(repo, comments);
+  const led = ledger(comments, { writers });
+  const { starts, ends, outside } = runMarks({ comments, writers, startMark: startMarkOf(file) });
+  const stopped = (await pages(`/repos/${repo}/issues?state=open&labels=${STOPPED}`)).map((i) => i.number);
+  const paused = (await pages(`/repos/${repo}/issues?state=open&labels=${PAUSED}`)).length > 0;
+  const queue = [];
+  for (const i of await pages(`/repos/${repo}/issues?state=open&labels=${WAKE}&sort=created&direction=asc`)) {
+    if (i.number === st.number || names(i).includes(STOPPED)) continue;
+    queue.push({ number: i.number, wokenAt: await wokenAtOrThrow(repo, i.number) });
+  }
+  return { st, file, comments, writers, led, starts, ends, outside, stopped, paused, queue, now, cap: Math.min(capOf(file), capFrom(process.env.WAKE_DAILY_CAP)) };
+}
+
+/** K127: the queued inbox requests (inbox.mjs `requestOf`: the `inbox` label, a trusted author, State queued) of these
+ *  repositories, as { key, createdAt }. A failed or cut-off read throws. */
+async function queuedRequests(repos) {
+  const { requestOf } = await import('./inbox.mjs');
+  const out = [];
+  for (const r of repos) {
+    const { items, cut } = await ghPages(gh, `/repos/${r}/issues?labels=inbox&state=open&sort=created&direction=asc`, { max: 10 });
+    if (cut) throw new Error(`more than 1000 open inbox requests in ${r}: they cannot all be read`);
+    for (const i of items) {
+      const q = requestOf(i);
+      if (q && q.state === 'open' && /^queued\b/i.test(String(q.fields?.State || ''))) out.push({ key: `${r}#${i.number}`, createdAt: Date.parse(i.created_at) });
+    }
+  }
+  return out;
+}
+
+async function runGate(repo, { dry = false, inboxRepos = [repo] } = {}) {
+  const say = (w, why) => console.log(`WAKE-GATE: ${w} ${oneLine(why)}`);
+  const failed = (why) => { say('FAILED', why); process.exitCode = 1; };
+  let s, inbox;
+  try { s = await readRun(repo); inbox = await queuedRequests(inboxRepos); }
+  catch (e) { return failed(`a read failed, so no decision is made (${String(e.message).slice(0, 200)})`); }
+  const lastRun = s.starts.length ? Math.max(...s.starts) : null;
+  const end = lastRun == null ? null : endAfter({ comments: s.comments, writers: s.writers, after: lastRun });
+  const g = gateDecide({ now: s.now, starts: s.starts, ends: s.ends, asks: receiptAsks(s.led), queue: s.queue, kept: end?.keep ?? [], inbox, stopped: s.stopped,
+    paused: s.paused, fires24h: s.led.filter((e) => e.kind === 'fire' && s.now - e.at < DAY).length, cap: s.cap });
+  if (g.act === 'off') return say('OFF', g.why);
+  if (g.act === 'nothing') return say('NOTHING', g.why);
+  if (dry) return say('START', `${g.why} (dry: nothing written)`);
+  // the start is spent by one "Run started" record on the STATE issue (the mark `started` writes); of two gates at once
+  // the older record wins, and the other takes its own back and ends quietly
+  let mine;
+  const outside = !g.keys.some((k) => k.startsWith('chain'));
+  try { mine = await gh('POST', `/repos/${repo}/issues/${s.st.number}/comments`, { body: `${USED_MARK}\nRun started (gate, K127: ${g.keys.join(' ')}).${outside ? `\n${GATE_OUTSIDE_MARK}` : ''}` }); }
+  catch (e) { return failed(`the start could not be recorded on #${s.st.number} (${String(e.message).slice(0, 160)})`); }
+  // a record that cannot be taken back would hold every start for the live window: that is a failure, said so
+  const takeBack = async () => { if (!mine?.id) return true; return gh('DELETE', `/repos/${repo}/issues/comments/${mine.id}`).then(() => true, () => false); };
+  const kept = (ok) => (ok ? 'taken back' : `and could not be taken back (comment ${mine?.id}): remove it, or starts wait ${GATE_LIVE_MIN} minutes`);
+  try {
+    if (!mine?.id || !writer(mine, await writersOf(repo, [mine]))) return failed(`the start was recorded on #${s.st.number} by an account that may not write there, so it would not count; ${kept(await takeBack())}`);
+    let seen = [];
+    for (let i = 0; i < 4; i++) {
+      const now2 = await stateComments(repo, s.st.number, DAY);
+      seen = usedSince(now2, (lastRun ?? 0) + 1, await writersOf(repo, now2));
+      if (seen.some((c) => c.id === mine.id)) break;
+      await new Promise((ok) => setTimeout(ok, Number(process.env.WAKE_REREAD_MS ?? 1500)));
+    }
+    const first = [...seen.filter((c) => c.id !== mine.id), mine].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id)[0];
+    if (first.id !== mine.id) {
+      if (!(await takeBack())) return failed(`another run took this start first, and this run's record ${kept(false)}`);
+      return say('NOTHING', 'another run took this start first: it reads the queue');
+    }
+  } catch (e) { return failed(`the start could not be read back (${String(e.message).slice(0, 160)}); its record is ${kept(await takeBack())}`); }
+  say('START', g.why);
+}
+
+async function runNext(repo, { dry = false } = {}) {
+  const say = (w, why) => console.log(`WAKE-NEXT: ${w} ${oneLine(why)}`);
+  const failed = (why) => { say('FAILED', why); process.exitCode = 1; };
+  let s, d;
+  try {
+    s = await readRun(repo);
+    const runStart = s.starts.length ? Math.max(...s.starts) : null;
+    const end = endAfter({ comments: s.comments, writers: s.writers, after: runStart });
+    const live = async (n) => { if (n == null) return null; if (n === s.st.number) return undefined; const i = await gh('GET', `/repos/${repo}/issues/${n}`); return i.state === 'open' && !names(i).includes(STOPPED) ? n : undefined; };
+    const keepOpen = async (l) => { const out = []; for (const n of l) { const v = await live(n); if (v !== undefined) out.push(v); } return out; };
+    const during = end ? await keepOpen(receiptAsks(s.led).filter((a) => (runStart == null || a.at > runStart) && a.at < end.at).map((a) => a.issue)) : [];
+    d = chainDecide({ ledger: s.led, runStart, endedAt: end?.at ?? null, named: end ? await keepOpen(end.next) : [], kept: end ? await keepOpen(end.keep) : [], queue: s.queue, during, outside: s.outside,
+      paused: s.paused, cap: s.cap, now: Date.now(), task: runTaskOf(s.file), byLabel: labelStartOf(s.file) });
+  } catch (e) { return failed(`a read failed, so no chain is decided (${String(e.message).slice(0, 200)})`); }
+  if (d.act !== 'start') return say('NOTHING', d.why);
+  const task = runTaskOf(s.file), at = d.target != null ? ` #${d.target}` : '';
+  if (dry) return say('DRY', `would START ${task} (${repo}${at}): ${d.why}; nothing written`);
+  // the receipt comes BEFORE the start, as every start's does: a hand-off receipt marked `chain`, counted in every cap
+  const seen = Math.max(0, ...s.led.filter((e) => e.kind === 'fire' && Number.isInteger(e.id)).map((e) => e.id));
+  let mine;
+  try { mine = await gh('POST', `/repos/${repo}/issues/${s.st.number}/comments`, { body: `${HANDOFF_MARK}${JSON.stringify({ issue: d.target, via: 'handoff', from: repo, seen, rule: HANDOFF_RULE, chain: d.chain })} -->\nChained start (K127): the run ended and work waits${at ? ` (${at.trim()})` : ''}; the run starts its successor itself.` }); }
+  catch (e) { return failed(`the chain receipt could not be written on #${s.st.number} (${String(e.message).slice(0, 160)})`); }
+  let counts = false;
+  const drop = () => (mine?.id ? gh('DELETE', `/repos/${repo}/issues/comments/${mine.id}`).then(() => 'taken back', () => `not taken back (comment ${mine.id})`) : 'none written');
+  try { counts = !!mine?.id && writer(mine, await writersOf(repo, [mine])); }
+  catch (e) { return failed(`whether this account may write in ${repo} could not be read (${String(e.message).slice(0, 120)}), so nothing starts; the receipt is ${await drop()}`); }
+  if (!counts) { const how = await drop(); return how === 'taken back' ? say('NOTHING', `this account's receipt does not count in ${repo} (it may not write there), so nothing starts`) : failed(`this account's receipt does not count in ${repo}, and it is ${how}`); }
+  // the item waits as a queued wake too, so the run that starts sees it in its queue
+  if (d.target != null) await gh('POST', `/repos/${repo}/issues/${d.target}/labels`, { labels: [WAKE] }).catch(() => {});
+  say('START', `${task} (${repo}${at}): ${d.why}. Call fire_trigger once with this id and no text; never twice. If the call is refused, run \`node .harness/tools/wake.mjs handoff --repo ${repo}${d.target != null ? ` --issue ${d.target}` : ''} --failed "<the error>"\``);
+}
+
 const argv = process.argv.slice(2);
 const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
 
@@ -896,6 +1166,12 @@ async function main() {
   if (issue !== null && !Number.isInteger(issue)) throw new Error('--issue must be a number');
   if (cmd === 'fire') return runFire(repo, { event: opt('--event'), issue, label: opt('--label') });
   if (cmd === 'handoff') return runHandoff(repo, { issue, from: opt('--from'), failed: argv.includes('--failed') ? String(opt('--failed') ?? '') : undefined, dry: argv.includes('--dry'), task: opt('--task') });
+  if (cmd === 'gate') {
+    const also = argv.includes('--inbox-repos') ? String(opt('--inbox-repos') ?? '').split(',').map((x) => x.trim()).filter(Boolean) : [];
+    if (also.some((r) => !SLUG.test(r))) throw new Error('--inbox-repos takes owner/name[,owner/name]');
+    return runGate(repo, { dry: argv.includes('--dry'), inboxRepos: [...new Set([repo, ...also])] });
+  }
+  if (cmd === 'next') return runNext(repo, { dry: argv.includes('--dry') });
   if (cmd === 'started') {
     // The run obeys the first word of the line. OK is given once per receipt: this command spends the
     // start with one comment on the STATE issue, and the oldest such comment since the receipt wins.
@@ -959,7 +1235,11 @@ async function main() {
     if (read.length) {
       let core = null;
       try { core = (await gh('GET', '/rate_limit'))?.resources?.core ?? null; } catch { /* unread counts as LOW */ }
-      const g = guard({ core });
+      // the feed's allowances and runners count too when the run has the feed (--feed <status.json> | --feed-git <clone>)
+      let feed = null;
+      try { feed = loadFeed({ file: argv.includes('--feed') ? opt('--feed') : undefined, git: argv.includes('--feed-git') ? opt('--feed-git') : undefined }); }
+      catch (e) { console.log(`wake: the status feed could not be read (${String(e.message).slice(0, 100)}); GitHub's budget alone is counted`); }
+      const g = guard({ core, feed });
       level = g.level;
       if (level !== 'OK') console.log(`wake: usage guard ${level}${g.reasons.length ? ` (${g.reasons.join('; ')})` : ''}`);
     }
@@ -977,7 +1257,9 @@ async function main() {
     let counts = false;
     try { counts = !!mine?.id && writer(mine, await writersOf(repo, [mine])); } catch { /* unread: not a record that counts */ }
     if (!counts) return refuse(`the end was posted on #${st.number} by an account that may not write, so it releases nothing`);
-    console.log(`WAKE-END: OK — recorded on #${st.number}; the job releases the claim and starts the next queued wake${next.length ? `; next: ${next.map((n) => `#${n}`).join(' ')}` : ''}`);
+    console.log(`WAKE-END: OK — recorded on #${st.number}; ${argv.includes('--chain') ? 'the chain decides next (K127)' : 'the job releases the claim and starts the next queued wake'}${next.length ? `; next: ${next.map((n) => `#${n}`).join(' ')}` : ''}`);
+    // K127: a run whose project starts from inside chains its successor itself; WAKE-NEXT is the last line
+    if (argv.includes('--chain')) return runNext(repo);
     return;
   }
   if (cmd === 'status') {
@@ -995,9 +1277,10 @@ async function main() {
       queue: (await pages(`/repos/${repo}/issues?state=open&labels=${WAKE}`)).filter((i) => i.number !== st.number).map((i) => i.number) }));
     return;
   }
-  throw new Error('usage: wake.mjs fire|started|ended|status|handoff  (see the header of this file)');
+  throw new Error('usage: wake.mjs fire|started|ended|status|handoff|gate|next  (see the header of this file)');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  viaProxy();   // K122, as inbox.mjs: in a session behind a proxy, start again with NODE_USE_ENV_PROXY so fetch uses it
   main().catch((e) => { console.error(`wake: ${e.message}`); process.exit(1); });
 }

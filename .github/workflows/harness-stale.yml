@@ -11,6 +11,9 @@
 # (notify.mjs `ops`), ✅ when it moves. A problem an earlier kit sent is closed without a message. The
 # Telegram secrets below only let that quiet close reach old records. The Actions variables
 # HARNESS_STALE_PR_DAYS, _CONFLICT_DAYS, _INBOX_DAYS, _CARD_DAYS (days) still override the profile.
+# The same issue lists workflows that run nothing: all runs of 14 days skipped, or never run (K135).
+# Where the project has .github/limits.json, the same daily job keeps one repair card per limit of the full
+# check that is at 70% or more, and closes it when back under (.harness/tools/limits.mjs, limits.md; K137).
 # Safe on a self-hosted runner: it checks out only the default branch's .harness/tools, never PR code.
 # Cost (O13): one short job a day, about 30 GitHub-hosted minutes a month on a private repository
 # without a self-hosted RUNNER; none with one, or on a public repository.
@@ -39,6 +42,7 @@ jobs:
       pull-requests: read
       checks: read
       statuses: read
+      actions: read # K135: workflows whose runs are all skipped; K137: job times and logs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: List stale work in the tracking issue
         env:
@@ -61,3 +65,8 @@ jobs:
           HARNESS_STALE_INBOX_DAYS: ${{ vars.HARNESS_STALE_INBOX_DAYS }}
           HARNESS_STALE_CARD_DAYS: ${{ vars.HARNESS_STALE_CARD_DAYS }}
         run: node .harness/tools/stale.mjs report --repo "$GITHUB_REPOSITORY"
+      - name: One repair card per limit at 70% or more
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .harness/tools/limits.mjs check --repo "$GITHUB_REPOSITORY" --post
